@@ -4,6 +4,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from athena import ferramentas as fer
+from athena.privacidade import RegistroPrivacidade, abrir_turno
+
+CTX = abrir_turno("oi", RegistroPrivacidade()).para_operacao()  # operação sintética com diário (F01.1 r5)
 from athena.prompt import bloco_contexto
 
 HOJE = date(2026, 11, 20)  # sexta-feira
@@ -39,11 +42,11 @@ def test_marcar_quando_sem_datas_nao_poe_nota():
 
 def test_buscar_web_sai_com_data_de_publicacao(monkeypatch):
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
-    monkeypatch.setattr(fer, "_enriquecer", lambda itens: None)
+    monkeypatch.setattr(fer, "_enriquecer", lambda itens, ctx: None)
     hoje = date.today().isoformat()
-    monkeypatch.setattr(fer, "_buscar", lambda c, t: [
+    monkeypatch.setattr(fer, "_buscar", lambda c, t, ctx: [
         {"title": "t", "url": "https://x", "body": "b", "date": hoje + "T10:00:00"}])
-    r = fer.buscar_web("flamengo", "noticias")
+    r = fer.buscar_web("flamengo", "noticias", ctx=CTX)
     assert r["resultados"][0]["publicada"].startswith("hoje")
 
 

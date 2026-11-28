@@ -8,7 +8,8 @@ import json
 import pytest
 
 from athena import ferramentas as fer
-from athena import nucleo
+from athena import nucleo, rede
+from athena.privacidade import RegistroPrivacidade, abrir_turno, decidir_consulta, identificadores_do_perfil
 from athena.cerebro import ChamadaFerramenta, Evento
 from athena.config import carregar
 from athena.prompt import pede_atualidade, pergunta_de_seguimento, tipo_de_busca
@@ -48,9 +49,9 @@ def athena(tmp_path, monkeypatch):
     a.cerebro = CerebroFalso()
     a.buscas = []
 
-    def executar(nome, args):
+    def executar(nome, args, ctx=None):
         a.buscas.append(dict(args))
-        return a.resultado_busca
+        return fer.interpretar(nome, json.loads(a.resultado_busca))
 
     a.resultado_busca = RESULTADO_OK
     monkeypatch.setattr(nucleo.fer, "executar", executar)
@@ -206,56 +207,56 @@ def test_cidade_so_em_pergunta_que_depende_de_lugar(athena):
     assert athena.cerebro.consultas[-1]["contexto_local"] == "Cidade Teste"
 
 
-@pytest.fixture
-def privacidade(monkeypatch):
-    """Estado de privacidade isolado por teste, mesmo se o teste falhar (Bob)."""
-    monkeypatch.setattr(fer, "_IDENTIFICADORES", frozenset())
-    monkeypatch.setattr(fer, "_PEDIDO_ATUAL", "")
+def _ctx(pedido, ids=(), perfil=""):
+    """Contexto explícito do turno (F01.1): substitui o estado global da decisão 008."""
+    registro = RegistroPrivacidade.do_perfil(perfil) if perfil else RegistroPrivacidade()
+    if ids:
+        from athena.privacidade import ValorConhecido
+        registro = RegistroPrivacidade(registro.valores | {ValorConhecido("termo", i) for i in ids})
+    return abrir_turno(pedido, registro)
 
 
-def test_buscador_nunca_recebe_nome_dele(monkeypatch, privacidade):
+def _proteger(consulta, ctx):
+    d = decidir_consulta(consulta, ctx)
+    return d.conteudo if d.permitido else ""
+
+
+def test_buscador_nunca_recebe_nome_dele(monkeypatch):
     enviadas = []
     monkeypatch.setattr(fer, "_buscar_com_reserva",
-                        lambda c, t: enviadas.append(c) or {"consulta": c, "resultados": []})
-    fer.configurar_privacidade(fer.identificadores_do_perfil(
-        "- Nome: Fulano Silva Souza; prefere ser chamado de Fulaninho.\n- Bairro: Asa Norte", "Gegê"))
-    fer.definir_pedido_atual("quem ganhou o jogo?")
-    r = fer.buscar_web("Gegê Fulano Silva placar Flamengo Asa Norte fulano@email.com", "noticias")
+                        lambda lib, t, ctx: enviadas.append(rede.conteudo(lib, ctx)) or {"consulta": "", "resultados": []})
+    perfil = "- Nome: Fulano Silva Souza; prefere ser chamado de Fulaninho.\n- Bairro: Asa Norte"
+    ids = identificadores_do_perfil(perfil, "Gegê")
+    ctx = _ctx("quem ganhou o jogo?", ids)
+    r = fer.buscar_web("Gegê Fulano Silva placar Flamengo Asa Norte fulano@email.com", "noticias", ctx=ctx)
     assert enviadas == ["placar Flamengo"]
     assert "obs_privacidade" in r
     # pessoas públicas e sobrenome comum sozinho passam
-    fer.buscar_web("Marina Silva ministra", "geral")
+    fer.buscar_web("Marina Silva ministra", "geral", ctx=ctx)
     assert enviadas[-1] == "Marina Silva ministra"
     # se ele mesmo pediu pra buscar o próprio nome, passa
-    fer.definir_pedido_atual("pesquisa Fulano Silva no google")
-    fer.buscar_web("Fulano Silva", "geral")
+    fer.buscar_web("Fulano Silva", "geral", ctx=_ctx("pesquisa Fulano Silva no google", ids))
     assert enviadas[-1] == "Fulano Silva"
 
 
-def test_consulta_so_com_dado_pessoal_nao_sai(monkeypatch, privacidade):
-    monkeypatch.setattr(fer, "_buscar_com_reserva", lambda c, t: pytest.fail("não devia buscar"))
-    fer.configurar_privacidade({"fulano"})
-    fer.definir_pedido_atual("oi")
-    assert "erro" in fer.buscar_web("Fulano", "geral")
+def test_consulta_so_com_dado_pessoal_nao_sai(monkeypatch):
+    monkeypatch.setattr(fer, "_buscar_com_reserva", lambda *a: pytest.fail("não devia buscar"))
+    assert "erro" in fer.buscar_web("Fulano", "geral", ctx=_ctx("oi", {"fulano"}))
 
 
-def test_email_parecido_com_palavra_do_pedido_nao_passa(privacidade):
+def test_email_parecido_com_palavra_do_pedido_nao_passa():
     # Bob: com substring, "sto@email.com" passava porque "sto" está em "custo".
-    fer.definir_pedido_atual("qual o custo do frete")
-    assert fer.proteger_consulta("frete sto@email.com")[0] == "frete"
+    assert _proteger("frete sto@email.com", _ctx("qual o custo do frete")) == "frete"
 
 
-def test_pedido_com_maiuscula_e_acento_libera_o_proprio_nome(privacidade):
-    fer.configurar_privacidade({"gege"})
-    fer.definir_pedido_atual("pesquisa GEGÊ no google")
-    assert fer.proteger_consulta("Gegê")[0] == "Gegê"
-    fer.definir_pedido_atual("placar do jogo")
-    assert fer.proteger_consulta("GEGÊ placar")[0] == "placar"
+def test_pedido_com_maiuscula_e_acento_libera_o_proprio_nome():
+    assert _proteger("Gegê", _ctx("pesquisa GEGÊ no google", {"gege"})) == "Gegê"
+    assert _proteger("GEGÊ placar", _ctx("placar do jogo", {"gege"})) == "placar"
 
 
 def test_identificadores_ignoram_vazios_e_curtos():
     # Limite de 3 letras de propósito: "ge" apagaria o site "ge" de buscas legítimas (decisão 008).
-    ids = fer.identificadores_do_perfil("- Nome: ; \n- Apelidos: Gê, Fufu", "  ")
+    ids = identificadores_do_perfil("- Nome: ; \n- Apelidos: Gê, Fufu", "  ")
     assert "" not in ids and "ge" not in ids and "fufu" in ids
 
 
@@ -271,26 +272,22 @@ def test_system_continua_identico_e_ontem_so_quando_ele_fala(athena):
 
 
 # ---------- regressões da revisão do Codex (decisão 008) ----------
-def test_mencionar_dado_pessoal_nao_libera_so_pedir_pra_buscar(privacidade):
-    fer.configurar_privacidade({"aninha"})
-    fer.definir_pedido_atual("Meu nome é Aninha, mas procura a previsão do tempo")
-    assert fer.proteger_consulta("Aninha previsão do tempo")[0] == "previsão do tempo"
-    fer.definir_pedido_atual("pesquisa Aninha no google")
-    assert fer.proteger_consulta("Aninha")[0] == "Aninha"
+def test_mencionar_dado_pessoal_nao_libera_so_pedir_pra_buscar():
+    ctx = _ctx("Meu nome é Aninha, mas procura a previsão do tempo", {"aninha"})
+    assert _proteger("Aninha previsão do tempo", ctx) == "previsão do tempo"
+    assert _proteger("Aninha", _ctx("pesquisa Aninha no google", {"aninha"})) == "Aninha"
 
 
-def test_endereco_com_virgula_e_bairro_sem_preposicao(monkeypatch, privacidade):
-    ids = fer.identificadores_do_perfil("- Endereço: Rua Modelo, 123\n- Bairro: Vila de Esperança", "")
-    fer.configurar_privacidade(ids)
-    fer.definir_pedido_atual("vai chover?")
-    assert fer.proteger_consulta("perto de Rua Modelo, 123")[0] == "perto de"
+def test_endereco_com_virgula_e_bairro_sem_preposicao():
+    ctx = _ctx("vai chover?", perfil="- Endereço: Rua Modelo, 123\n- Bairro: Vila de Esperança")
+    assert _proteger("perto de Rua Modelo, 123", ctx) == "perto de"
     # a busca de reserva tira o "de" e recompunha o bairro
-    assert fer.proteger_consulta("chuva Vila Esperança")[0] == "chuva"
+    assert _proteger("chuva Vila Esperança", ctx) == "chuva"
 
 
-def test_resultado_vazio_leva_obs_de_falha(monkeypatch, privacidade):
-    monkeypatch.setattr(fer, "_buscar_com_reserva", lambda c, t: {"consulta": c, "resultados": []})
-    assert fer.buscar_web("algo", "geral")["obs"] == fer.OBS_FALHA
+def test_resultado_vazio_leva_obs_de_falha(monkeypatch):
+    monkeypatch.setattr(fer, "_buscar_com_reserva", lambda lib, t, ctx: {"consulta": "", "resultados": []})
+    assert fer.buscar_web("algo", "geral", ctx=_ctx("oi"))["obs"] == fer.OBS_FALHA
 
 
 def test_tipo_malformado_do_modelo_nao_quebra_o_turno(athena):

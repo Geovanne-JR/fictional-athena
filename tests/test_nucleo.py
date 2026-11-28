@@ -50,7 +50,7 @@ def test_resposta_vazia_duas_vezes_nao_entra_em_loop(athena):
 
 
 def test_ferramenta_e_depois_resposta(athena, monkeypatch):
-    monkeypatch.setattr(nucleo.fer, "executar", lambda nome, args: '{"cpu_uso_pct": 3}')
+    monkeypatch.setattr(nucleo.fer, "executar", lambda nome, args, ctx=None: nucleo.fer.interpretar(nome, {"cpu_uso_pct": 3}))
     athena.cerebro = CerebroFalso([
         [Evento("ferramentas", [ChamadaFerramenta("status_do_pc", {})])],
         [Evento("texto", "Tá de boa, CPU em 3%.")],

@@ -39,6 +39,7 @@ def compactar_ferramenta(conteudo: str) -> str:
         dados = None
     if isinstance(dados, dict):
         resultados = dados.get("resultados")
+        desfecho = {"desfecho": dados["desfecho"]} if isinstance(dados.get("desfecho"), str) else {}
         if isinstance(resultados, list):
             referencias = []
             for resultado in resultados:
@@ -49,19 +50,20 @@ def compactar_ferramenta(conteudo: str) -> str:
                     referencia["publicada_em"] = data
                 referencias.append(referencia)
             return json.dumps({
+                **desfecho,
                 "consulta": dados.get("consulta"),
                 "fonte_busca": dados.get("fonte_busca"),
                 "resultados": referencias,
                 "obs": "Texto das páginas omitido. publicada_em é a data de publicação da notícia. O fato pode ter outra data.",
             }, ensure_ascii=False)
         if "texto" in dados:
-            return json.dumps({"url": dados.get("url"), "obs": "texto da página omitido no histórico"},
+            return json.dumps({**desfecho, "url": dados.get("url"), "obs": "texto da página omitido no histórico"},
                               ensure_ascii=False)
         if "erro" in dados:
             erro = str(dados["erro"])
             if len(erro) > LIMITE_FERRAMENTA_NO_HISTORICO:
                 erro = erro[:LIMITE_FERRAMENTA_NO_HISTORICO - 1] + "…"
-            return json.dumps({"erro": erro}, ensure_ascii=False)
+            return json.dumps({**desfecho, "erro": erro}, ensure_ascii=False)
     if len(conteudo) <= LIMITE_FERRAMENTA_NO_HISTORICO:
         return conteudo
     return conteudo[:LIMITE_FERRAMENTA_NO_HISTORICO] + "…(cortado no histórico)"

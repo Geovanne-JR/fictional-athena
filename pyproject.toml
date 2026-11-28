@@ -29,7 +29,7 @@ build-backend = "setuptools.build_meta"
 packages = ["athena"]
 
 [tool.setuptools.package-data]
-athena = ["web/*"]
+athena = ["web/*", "recursos/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

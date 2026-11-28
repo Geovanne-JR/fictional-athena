@@ -26,6 +26,7 @@ class Config:
     ferramentas_ativas: bool = True
     porta_servidor: int = 8765
     sessao_minutos: int = 30
+    diario_v1: bool = False  # P-5: diário legado desligado até a persistência segura (F01.2)
 
     @property
     def opcoes_ollama(self) -> dict:
@@ -89,4 +90,5 @@ def carregar(caminho: Path | None = None) -> Config:
         ferramentas_ativas=bool(d.get("ferramentas", {}).get("ativas", True)),
         porta_servidor=int(d.get("servidor", {}).get("porta", 8765)),
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
+        diario_v1=d["memoria"].get("diario_v1", False) is True,
     )

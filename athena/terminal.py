@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 
+from . import privacidade
 from .nucleo import Athena
 
 AJUDA = """[bold]Comandos[/]
@@ -131,7 +132,8 @@ def _loop(athena: Athena, console: Console) -> None:
         except KeyboardInterrupt:
             console.print("\n[dim](interrompido)[/]", end="")
         except Exception as exc:
-            console.print(f"\n[red]erro: {type(exc).__name__}: {exc}[/]", end="")
+            erro = privacidade.sanitizar(f"{type(exc).__name__}: {exc}", athena.registro)
+            console.print(f"\n[red]erro: {escape(erro)}[/]", end="")
         console.print("\n")
         if tchau:
             break

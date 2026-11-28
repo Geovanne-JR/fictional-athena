@@ -46,7 +46,7 @@ async function iniciar() {
   if (r.status === 401) { mostrarEntrar(); return; }
   const dados = await r.json();
   mostrarChat();
-  desenharHistorico(dados.mensagens);
+  if (dados.disponivel !== false) desenharHistorico(dados.mensagens);  // modo protegido: não apaga a tela
   conectar();
 }
 
@@ -118,7 +118,7 @@ async function sincronizar() {
   const r = await api("/api/historico").catch(() => null);
   if (!r || !r.ok || respondendo) return;
   const dados = await r.json();
-  desenharHistorico(dados.mensagens);
+  if (dados.disponivel !== false) desenharHistorico(dados.mensagens);  // modo protegido: não apaga a tela
   if (dados.ocupada) {
     setStatus("ela tá terminando uma resposta…");
     timerSincronia = setTimeout(sincronizar, 2000);

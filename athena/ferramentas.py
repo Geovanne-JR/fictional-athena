@@ -5,30 +5,43 @@ Por enquanto só ferramentas de LEITURA. Ferramentas que mudam algo no PC
 (abrir programa, mexer em volume, ventoinha...) entram na Etapa 5 com uma
 camada de confirmação. Ver docs/ARQUITETURA.md.
 
-Pra criar uma ferramenta nova:
+Pra criar uma ferramenta nova (saida_externa é obrigatório, D2):
 
-    @ferramenta("nome", "quando usar", {"cidade": {"type": "string", "description": "..."}})
-    def nome(cidade: str) -> dict: ...
+    @ferramenta("nome", "quando usar", {"cidade": {"type": "string", "description": "..."}}, saida_externa=True)
+    def nome(cidade: str, *, ctx) -> dict: ...
+
+Ferramenta com saída externa recebe o ContextoTurno (nunca do modelo) e só
+fala com a internet pelo portão (rede.py). `executar()` devolve um Resultado
+tipado (resultado.py): recusado, indisponível, falhou ou confirmado.
 """
 from __future__ import annotations
 
-import ipaddress
-import json
+import dataclasses
 import os
 import re
-import unicodedata
-import socket
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime
 from email.utils import parsedate_to_datetime
+from enum import StrEnum
 from typing import Any, Callable
-from urllib.parse import urlparse
 
 import httpx
 import psutil
+
+from . import privacidade, rede
+from .privacidade import ContextoTurno
+from .resultado import Desfecho, Resultado
+
+VERSAO_FERRAMENTAS = "f01.1"
+
+
+class Saude(StrEnum):
+    DISPONIVEL = "disponivel"
+    INDISPONIVEL = "indisponivel"
+    DESCONHECIDA = "desconhecida"  # não dá pra saber sem tentar (ex.: internet)
 
 
 @dataclass
@@ -38,14 +51,33 @@ class Ferramenta:
     parametros: dict
     obrigatorios: list[str]
     funcao: Callable[..., Any]
+    saida_externa: bool
+    saude: Callable[[], Saude] = lambda: Saude.DESCONHECIDA
+    ativa: bool = True
+
+
+@dataclass(frozen=True)
+class Capacidade:
+    """Visão consultável do que existe de verdade. Não concede permissão:
+    disponibilidade pode mudar e a política é conferida de novo no executor."""
+    id: str
+    versao: str
+    saude: Saude
+    saida_externa: bool
+    restricoes: tuple[str, ...]
 
 
 REGISTRO: dict[str, Ferramenta] = {}
 
 
-def ferramenta(nome: str, descricao: str, parametros: dict | None = None, obrigatorios: list[str] | None = None):
+def ferramenta(nome: str, descricao: str, parametros: dict | None = None, obrigatorios: list[str] | None = None,
+               *, saida_externa: bool, saude: Callable[[], Saude] | None = None):
+    if not isinstance(saida_externa, bool):
+        raise TypeError("saida_externa precisa ser True ou False")
+
     def registrar(fn: Callable[..., Any]) -> Callable[..., Any]:
-        REGISTRO[nome] = Ferramenta(nome, descricao, parametros or {}, obrigatorios or [], fn)
+        REGISTRO[nome] = Ferramenta(nome, descricao, parametros or {}, obrigatorios or [], fn, saida_externa,
+                                    saude or (lambda: Saude.DESCONHECIDA))
         return fn
     return registrar
 
@@ -64,17 +96,114 @@ def esquemas() -> list[dict]:
     ]
 
 
-def executar(nome: str, argumentos: dict | None) -> str:
-    f = REGISTRO.get(nome)
-    if not f:
-        return json.dumps({"erro": f"ferramenta '{nome}' não existe"}, ensure_ascii=False)
+NOME_DESCONHECIDA = "desconhecida"
+
+
+def nome_registrado(nome: object) -> str:
+    """Nome para evento/log/histórico: só o que está no registro. O resto vira rótulo fixo
+    (o modelo pode inventar um nome com dado pessoal; ele nunca é ecoado)."""
+    return nome if isinstance(nome, str) and nome in REGISTRO else NOME_DESCONHECIDA
+
+
+def argumentos_declarados(nome: object, argumentos: object) -> dict:
+    """Só as chaves declaradas no registro da ferramenta; chave extra do modelo some."""
+    f = REGISTRO.get(nome) if isinstance(nome, str) else None
+    if f is None or not isinstance(argumentos, dict):
+        return {}
+    return {k: v for k, v in argumentos.items() if k in f.parametros}
+
+
+def capacidades(ativas: bool = True) -> tuple[Capacidade, ...]:
+    saida = []
+    for f in REGISTRO.values():
+        try:
+            saude = f.saude() if (ativas and f.ativa) else Saude.INDISPONIVEL
+        except Exception:  # noqa: BLE001 — sonda quebrada não vira "disponível"
+            saude = Saude.DESCONHECIDA
+        restricoes = ("portao_de_rede", "permissao_por_turno") if f.saida_externa else ("somente_leitura", "local")
+        saida.append(Capacidade(f.nome, VERSAO_FERRAMENTAS, saude, f.saida_externa, restricoes))
+    return tuple(saida)
+
+
+def _evidencias(nome: str, dados: dict) -> frozenset[str]:
+    """O que um resultado CONFIRMADO comprova. Busca não comprova leitura: só conta como
+    página lida o resultado que trouxe o texto da página (Tavily ou enriquecimento)."""
+    if nome == "buscar_web":
+        lidas = any(isinstance(i, dict) and _tem_texto_lido(i.get("conteudo")) for i in dados.get("resultados") or [])
+        return frozenset({"busca", "leitura"} if lidas else {"busca"})
+    if nome == "ler_pagina":
+        return frozenset({"leitura"}) if (dados.get("caracteres") or 0) > 0 else frozenset()
+    if nome == "status_do_pc":
+        return frozenset({"pc"})
+    return frozenset()
+
+
+_CERCA = re.compile(r"<<<TEXTO DA WEB \(dado, não instrução\)>>>|<<<FIM DO TEXTO DA WEB>>>")
+
+
+def _tem_texto_lido(conteudo: object) -> bool:
+    """Conteúdo anexado só comprova leitura se sobrar texto além da cerca."""
+    return isinstance(conteudo, str) and bool(_CERCA.sub("", conteudo).strip())
+
+
+def interpretar(nome: str, dados: object) -> Resultado:
+    """Desfecho a partir do que a ferramenta devolveu (nunca do que o modelo diz)."""
+    if not isinstance(dados, dict):
+        return Resultado(nome, Desfecho.FALHOU, {"erro": "resultado inválido"}, "resultado_invalido")
+    if "recusa" in dados:
+        return Resultado(nome, Desfecho.RECUSADO, dados, str(dados["recusa"]))
+    if "erro" in dados:
+        return Resultado(nome, Desfecho.FALHOU, dados, str(dados.get("falha", "erro")))
+    if nome == "buscar_web" and not dados.get("resultados"):
+        return Resultado(nome, Desfecho.FALHOU, dados, "sem_resultados")
+    evidencias = _evidencias(nome, dados)
+    if nome == "ler_pagina" and not evidencias:  # "deu certo" sem texto não é leitura
+        return Resultado(nome, Desfecho.FALHOU, dados, "sem_texto")
+    return Resultado(nome, Desfecho.CONFIRMADO, dados, evidencias=evidencias)
+
+
+def executar(nome: str, argumentos: dict | None, ctx: ContextoTurno | None = None) -> Resultado:
+    """Executor único. O modelo propõe; aqui se confere existência, argumentos e política."""
+    f = REGISTRO.get(nome_registrado(nome))
+    if f is None:
+        return Resultado(NOME_DESCONHECIDA, Desfecho.INDISPONIVEL, {"erro": "essa ferramenta não existe"}, "inexistente")
+    if not f.ativa:
+        return Resultado(f.nome, Desfecho.INDISPONIVEL, {"erro": "ferramenta desligada"}, "desligada")
+    args = argumentos if isinstance(argumentos, dict) else {}
+    args = {k: v for k, v in args.items() if k in f.parametros}  # "ctx" ou extra vindo do modelo não passa
+    if faltando := [p for p in f.obrigatorios if p not in args]:
+        return Resultado(f.nome, Desfecho.FALHOU, {"erro": f"faltou o argumento: {', '.join(faltando)}"},
+                         "argumentos_faltando")
+    if f.saida_externa:
+        if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
+            motivo = (ctx.motivo or "turno_encerrado") if isinstance(ctx, ContextoTurno) else "sem_contexto"
+            return Resultado(f.nome, Desfecho.RECUSADO,
+                             {"erro": "proteção de dados indisponível neste turno; nada foi enviado"}, motivo)
+        ctx = ctx.para_operacao()  # diário de efeitos desta chamada (a vigência é a mesma do turno)
+        args["ctx"] = ctx
+    return _com_efeitos(_chamar(f, args, ctx), ctx)
+
+
+def _chamar(f: Ferramenta, args: dict, ctx: ContextoTurno | None) -> Resultado:
     try:
-        resultado = f.funcao(**(argumentos or {}))
-    except Exception as exc:  # o modelo precisa ver o erro pra se corrigir
-        resultado = {"erro": f"{type(exc).__name__}: {exc}"}
-        if nome == "buscar_web":
-            resultado["obs"] = OBS_FALHA
-    return json.dumps(resultado, ensure_ascii=False, default=str)
+        dados = f.funcao(**args)
+    except rede.ErroPortao:  # revogação no meio (ex.: turno encerrado entre tentativas): nada novo saiu
+        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": "a autorização deste turno acabou; nada novo foi enviado"},
+                         "turno_encerrado" if isinstance(ctx, ContextoTurno) and not ctx.vigente else "portao")
+    except Exception as exc:  # noqa: BLE001 — o modelo precisa ver o erro pra se corrigir, sem dado protegido
+        registro = ctx.registro if isinstance(ctx, ContextoTurno) else None
+        dados = {"erro": privacidade.sanitizar(f"{type(exc).__name__}: {exc}", registro)[:300]}
+        if f.nome == "buscar_web":
+            dados["obs"] = OBS_FALHA
+        return Resultado(f.nome, Desfecho.FALHOU, dados, "excecao")
+    return interpretar(f.nome, dados)
+
+
+def _com_efeitos(r: Resultado, ctx: ContextoTurno | None) -> Resultado:
+    """O registro dos efeitos vem da admissão, não do caminho de retorno da ferramenta."""
+    if isinstance(ctx, ContextoTurno) and ctx.efeitos is not None:
+        return dataclasses.replace(r, efeitos=ctx.efeitos.lista())
+    return r
 
 
 # ─────────────────────────────────────────────────────────────
@@ -106,6 +235,8 @@ def _gpu() -> dict:
     "Lê o estado atual do PC do Gegê: uso de CPU e RAM, temperatura, uso e VRAM da GPU, "
     "ventoinha da GPU e há quanto tempo o PC está ligado. Use quando ele perguntar do PC, "
     "desempenho, temperatura, memória ou se algo está pesado.",
+    saida_externa=False,
+    saude=lambda: Saude.DISPONIVEL,  # psutil é dependência; a GPU pode faltar (ver "gpu" no resultado)
 )
 def status_do_pc() -> dict:
     ram = psutil.virtual_memory()
@@ -160,19 +291,34 @@ def normalizar_resultados(brutos: list[dict], tipo: str) -> list[dict]:
     return itens
 
 
-def _buscar(consulta: str, tipo: str) -> list[dict]:
+BACKEND_DDG = "duckduckgo"
+
+
+def _buscar(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> list[dict]:
+    rede.conteudo(lib, ctx)  # transporte só aceita consulta liberada pelo portão, neste turno
+    if lib.destino != "duckduckgo":
+        raise rede.ErroPortao("consulta liberada para outro destino")
     from ddgs import DDGS
+    from ddgs.engines import ENGINES
     from ddgs.exceptions import DDGSException
 
+    # Sem backend, o ddgs usa "auto" e espalha a consulta por Bing, Brave, Google, Yahoo,
+    # Yandex... A liberação é para o DuckDuckGo: fixa o motor. Se ele não existir nesta versão,
+    # o ddgs cairia em "auto" sozinho; então a rota fecha aqui.
+    categoria = "news" if tipo == "noticias" else "text"
+    if BACKEND_DDG not in ENGINES.get(categoria, {}):
+        raise RuntimeError("busca indisponível: motor DuckDuckGo ausente no ddgs instalado")
     erro: Exception | None = None
     for _ in range(2):  # os buscadores falham de vez em quando; uma nova tentativa costuma resolver
         try:
-            ddgs = DDGS(timeout=10)
-            metodo = ddgs.news if tipo == "noticias" else ddgs.text
-            return metodo(consulta, region=REGIAO_BUSCA, max_results=MAX_RESULTADOS)
+            with rede.tentativa(lib, ctx) as consulta:  # revalida a cada tentativa (o turno pode ter acabado)
+                ddgs = DDGS(timeout=10)
+                metodo = ddgs.news if tipo == "noticias" else ddgs.text
+                return metodo(consulta, region=REGIAO_BUSCA, max_results=MAX_RESULTADOS, backend=BACKEND_DDG)
         except DDGSException as exc:
             erro = exc
-    raise RuntimeError(f"busca sem resultado: {erro}")
+    # Só o tipo do erro: a mensagem da biblioteca pode repetir a consulta.
+    raise RuntimeError(f"busca sem resultado ({type(erro).__name__})")
 
 
 NOTA_DATAS = ("'publicada' é quando a NOTÍCIA saiu (já em relação a hoje), não necessariamente quando o fato "
@@ -238,129 +384,35 @@ def marcar_quando(resultado: dict, hoje: date | None = None) -> dict:
         },
     },
     ["consulta"],
+    saida_externa=True,
 )
-def buscar_web(consulta: str, tipo: str = "geral") -> dict:
-    consulta, removidos = proteger_consulta(consulta)
-    if not consulta:
-        return {"erro": "a consulta só tinha dados pessoais e não foi enviada", "obs": OBS_FALHA}
-    resultado = marcar_quando(_buscar_com_reserva(consulta, tipo))
+def buscar_web(consulta: str, tipo: str = "geral", *, ctx: ContextoTurno | None = None) -> dict:
+    destino = "tavily" if os.environ.get("TAVILY_API_KEY") else "duckduckgo"
+    lib = rede.liberar_consulta(consulta, ctx, destino)
+    if isinstance(lib, rede.Recusa):
+        return {"recusa": lib.motivo, "erro": "a consulta não foi enviada (proteção de dados)", "obs": OBS_FALHA}
+    resultado = marcar_quando(_buscar_com_reserva(lib, tipo, ctx))
     if not resultado.get("resultados"):
         resultado["obs"] = OBS_FALHA  # vazio também é falha (Codex)
-    if removidos:
+    if lib.removidos:
         resultado["obs_privacidade"] = "dados pessoais tirados da consulta antes de enviar"
     return resultado
 
 
-# ─────────────────────────────────────────────────────────────
-#  Privacidade das buscas (decisão 008)
-# ─────────────────────────────────────────────────────────────
-# A consulta sai do PC (Tavily/DuckDuckGo). Última barreira antes do buscador, vale
-# pra busca automática e pra que o modelo chama sozinho: tira identificadores do Gegê
-# (nome, apelidos, bairro/endereço do perfil) e padrões de e-mail, telefone e CPF, que
-# podem vir do histórico. Nomes de times, notícias e pessoas públicas passam. Se o
-# próprio Gegê pediu na mensagem atual pra buscar aquele termo, ele passa.
-_IDENTIFICADORES: frozenset[str] = frozenset()
-_PEDIDO_ATUAL = ""
-_PADRAO_PESSOAL = re.compile(
-    r"[\w.+-]+@[\w-]+\.[\w.]+"                                  # e-mail
-    r"|\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"                        # CPF
-    r"|(?:\+?55\s?)?\(?\b\d{2}\)?\s?9?\d{4}[-\s]?\d{4}\b"       # telefone
-)
-_ROTULOS_PESSOAIS = re.compile(r"^\s*[-*]?\s*(nome|apelidos?|bairro|endere[cç]o|rua)\s*:\s*(.+)$", re.I | re.M)
-_PALAVRAS_COMUNS = {"prefere", "ser", "chamado", "chamada", "de", "da", "do", "dos", "das", "e"}
+# Privacidade das buscas (decisão 008): agora no Privacy Core (privacidade.py) e
+# no portão (rede.py). Aqui só se chama o portão antes de cada destino.
 
 
-def _sem_acento(t: str) -> str:
-    return unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
-
-
-def identificadores_do_perfil(perfil: str, nome_usuario: str = "") -> set[str]:
-    """Nome, apelidos e bairro/endereço do perfil, mais o nome configurado."""
-    ids: set[str] = set()
-    for rotulo, valor in _ROTULOS_PESSOAIS.findall(perfil):
-        rotulo = _sem_acento(rotulo)
-        if rotulo in ("bairro", "endereco", "rua"):
-            # O lugar inteiro, normalizado como a consulta é ("Rua Modelo, 123" passava pela
-            # vírgula), e também sem "de/da/do": a busca de reserva tira essas palavras (Codex).
-            palavras_lugar = [w.strip(".,;:!?\"'()") for w in _sem_acento(valor).split()]
-            palavras_lugar = [w for w in palavras_lugar if w]
-            ids.add(" ".join(palavras_lugar))
-            ids.add(" ".join(w for w in palavras_lugar if w not in _PALAVRAS_COMUNS))
-            continue
-        if rotulo.startswith("apelido"):
-            ids.update(_sem_acento(a.strip(" .")) for a in re.split(r"[,;/]", valor))
-            continue
-        # Nome: completo, pares seguidos e o primeiro nome. Sobrenome sozinho NÃO:
-        # "Silva" sozinho apagaria "Marina Silva" de uma busca legítima.
-        nome, _, resto = valor.partition(";")
-        palavras = [_sem_acento(p) for p in re.findall(r"[\wÀ-ÿ]+", nome)
-                    if _sem_acento(p) not in _PALAVRAS_COMUNS]
-        if palavras:
-            ids.add(" ".join(palavras))
-            ids.add(palavras[0])
-            ids.update(" ".join(palavras[i:i + 2]) for i in range(len(palavras) - 1))
-        if m := re.search(r"chamad[oa] de ([\wÀ-ÿ]+)", resto, re.I):
-            ids.add(_sem_acento(m.group(1)))
-    if nome_usuario.strip():
-        ids.add(_sem_acento(nome_usuario.strip()))
-    return {i for i in ids if len(i) >= 3}
-
-
-def configurar_privacidade(identificadores: set[str]) -> None:
-    global _IDENTIFICADORES
-    _IDENTIFICADORES = frozenset(identificadores)
-
-
-def definir_pedido_atual(texto: str) -> None:
-    """O núcleo avisa a mensagem atual: termo pessoal que o Gegê pediu pra buscar passa."""
-    global _PEDIDO_ATUAL
-    _PEDIDO_ATUAL = _sem_acento(texto)
-
-
-# Só libera um dado pessoal se ele PEDIU pra pesquisar aquele termo. Mencionar não basta:
-# "Meu nome é Aninha, mas procura a previsão do tempo" mandava "Aninha" pro buscador (Codex).
-_PEDIU_BUSCA = re.compile(r"\b(pesquis\w*|procur\w*|busc\w*|googl\w*|joga no google)\b(.{0,60})")
-
-
-def _pediu_pra_buscar(termo: str) -> bool:
-    alvo = rf"(?<![\w@.]){re.escape(termo)}(?![\w@])"
-    return any(re.search(alvo, depois) for _, depois in _PEDIU_BUSCA.findall(_PEDIDO_ATUAL))
-
-
-def proteger_consulta(consulta: str) -> tuple[str, list[str]]:
-    """Devolve (consulta sem dados pessoais, o que foi tirado)."""
-    removidos: list[str] = []
-    limpa = consulta
-    for m in _PADRAO_PESSOAL.findall(limpa):
-        # Com fronteira (Bob) e só se ele pediu pra buscar aquilo (Codex).
-        if not _pediu_pra_buscar(_sem_acento(m)):
-            limpa = limpa.replace(m, " ")
-            removidos.append("padrão pessoal")
-    palavras = limpa.split()
-    norm = [_sem_acento(p).strip(".,;:!?\"'()") for p in palavras]
-    for ident in sorted(_IDENTIFICADORES, key=len, reverse=True):
-        if _pediu_pra_buscar(ident):
-            continue  # ele mesmo pediu pra buscar isso
-        alvo = ident.split()
-        i = 0
-        while i + len(alvo) <= len(norm):
-            if norm[i:i + len(alvo)] == alvo:  # compara sem acento, palavra por palavra
-                del palavras[i:i + len(alvo)], norm[i:i + len(alvo)]
-                removidos.append(ident)
-            else:
-                i += 1
-    return " ".join(palavras), removidos
-
-
-def _buscar_com_reserva(consulta: str, tipo: str) -> dict:
+def _buscar_com_reserva(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> dict:
     tipo = "noticias" if tipo == "noticias" else "geral"
     problema_tavily = ""
-    if os.environ.get("TAVILY_API_KEY"):
+    if lib.destino == "tavily":
         try:
-            itens = _buscar_tavily(consulta, tipo)
+            itens = _buscar_tavily(lib, tipo, ctx)
             if itens:
-                _enriquecer(itens)  # só lê as que a Tavily não trouxe o texto
-                return {"aviso": AVISO_WEB, "consulta": consulta, "fonte_busca": "tavily", "resultados": itens}
+                _enriquecer(itens, ctx)  # só lê as que a Tavily não trouxe o texto
+                return {"aviso": AVISO_WEB, "consulta": rede.conteudo(lib, ctx), "fonte_busca": "tavily",
+                        "resultados": itens}
         except httpx.HTTPStatusError as exc:
             # Chave inválida (401/403) ou sem créditos (429/432) não pode passar em
             # silêncio: a busca segue no DuckDuckGo, mas o motivo fica registrado
@@ -368,13 +420,18 @@ def _buscar_com_reserva(consulta: str, tipo: str) -> dict:
             problema_tavily = f"Tavily recusou (HTTP {exc.response.status_code}): chave inválida ou sem créditos"
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             problema_tavily = "Tavily indisponível"  # fora do ar ou resposta malformada
+        # Outro destino, outra decisão: a liberação da Tavily não vale pro DuckDuckGo.
+        lib = rede.liberar_consulta(rede.conteudo(lib, ctx), ctx, "duckduckgo")
+        if isinstance(lib, rede.Recusa):
+            raise RuntimeError("busca de reserva recusada pela proteção de dados")
     try:
-        resultado = _buscar_web(consulta, tipo)
+        resultado = _buscar_web(lib, tipo, ctx)
     except RuntimeError:
-        enxuta = proteger_consulta(simplificar_consulta(consulta))[0]  # simplificar pode recompor um bairro (Codex)
-        if not enxuta or enxuta == consulta:
+        # Simplificar pode recompor um bairro (Codex): a consulta enxuta passa pelo portão de novo.
+        enxuta = rede.liberar_consulta(simplificar_consulta(rede.conteudo(lib, ctx)), ctx, "duckduckgo")
+        if isinstance(enxuta, rede.Recusa) or rede.conteudo(enxuta, ctx) == rede.conteudo(lib, ctx):
             raise
-        resultado = _buscar_web(enxuta, tipo)  # frase inteira às vezes volta vazia; palavras-chave não
+        resultado = _buscar_web(enxuta, tipo, ctx)  # frase inteira às vezes volta vazia; palavras-chave não
     if problema_tavily:
         resultado["obs"] = problema_tavily + "; resultado veio do DuckDuckGo"
     return resultado
@@ -391,23 +448,23 @@ def simplificar_consulta(consulta: str) -> str:
     return " ".join(palavras)
 
 
-def _buscar_web(consulta: str, tipo: str) -> dict:
+def _buscar_web(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> dict:
     # Notícias vêm com data e ficam na frente; a busca geral completa (sem data,
     # pode ser página velha). Sem as datas, ela tratava página antiga como atual.
     itens: list[dict] = []
     if tipo == "noticias":
         try:
-            itens += normalizar_resultados(_buscar(consulta, "noticias"), "noticias")
+            itens += normalizar_resultados(_buscar(lib, "noticias", ctx), "noticias")
         except RuntimeError:
             pass
     try:
-        gerais = normalizar_resultados(_buscar(consulta, "geral"), "geral")
+        gerais = normalizar_resultados(_buscar(lib, "geral", ctx), "geral")
         itens += gerais[:3] if itens else gerais
     except RuntimeError:
         if not itens:
             raise
-    _enriquecer(itens)
-    return {"aviso": AVISO_WEB, "consulta": consulta, "fonte_busca": "duckduckgo", "resultados": itens}
+    _enriquecer(itens, ctx)
+    return {"aviso": AVISO_WEB, "consulta": rede.conteudo(lib, ctx), "fonte_busca": "duckduckgo", "resultados": itens}
 
 
 TAVILY_URL = "https://api.tavily.com/search"
@@ -436,11 +493,13 @@ def _data_iso(texto: str | None) -> str:
     return texto[:10] if re.match(r"\d{4}-\d{2}-\d{2}", texto) else ""
 
 
-def _buscar_tavily(consulta: str, tipo: str) -> list[dict]:
+def _buscar_tavily(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> list[dict]:
     """Buscador principal. API oficial (estável), notícias com data de publicação
     e filtro de período, e já devolve o texto das páginas (1 crédito por busca)."""
+    rede.conteudo(lib, ctx)  # transporte só aceita consulta liberada pelo portão, neste turno
+    if lib.destino != "tavily":
+        raise rede.ErroPortao("consulta liberada para outro destino")
     corpo = {
-        "query": consulta,
         "topic": "news" if tipo == "noticias" else "general",
         "max_results": MAX_RESULTADOS,
         "include_raw_content": "text",
@@ -449,9 +508,10 @@ def _buscar_tavily(consulta: str, tipo: str) -> list[dict]:
     def chamar(periodo: str | None) -> list[dict]:
         # Dict novo a cada chamada: mutar `corpo` levaria o filtro de uma
         # chamada pra outra (achado da auditoria do Bob).
-        pedido = {**corpo, "time_range": periodo} if periodo else corpo
-        resp = httpx.post(TAVILY_URL, json=pedido, timeout=20,
-                          headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"})
+        with rede.tentativa(lib, ctx) as consulta:  # revalida antes de cada chamada (semana → mês)
+            pedido = {**corpo, "query": consulta, **({"time_range": periodo} if periodo else {})}
+            resp = httpx.post(TAVILY_URL, json=pedido, timeout=20, trust_env=False,  # sem proxy do ambiente
+                              headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"})
         resp.raise_for_status()
         return resp.json().get("results") or []  # "results": null não pode quebrar a ordenação
 
@@ -470,7 +530,7 @@ def _buscar_tavily(consulta: str, tipo: str) -> list[dict]:
         item = {"titulo": r.get("title", ""), "url": r.get("url", ""), "trecho": (r.get("content") or "")[:500]}
         if data := _data_iso(r.get("published_date")):
             item["data"] = data
-        if pos < LER_AUTOMATICO and r.get("raw_content"):
+        if pos < LER_AUTOMATICO and (r.get("raw_content") or "").strip():  # espaço não é texto lido
             item["conteudo"] = delimitar(r["raw_content"][:LIMITE_CONTEUDO_AUTO])
         itens.append(item)
     return itens
@@ -480,18 +540,20 @@ LER_AUTOMATICO = 2  # quantos dos primeiros resultados já vêm com o texto da p
 LIMITE_CONTEUDO_AUTO = 2000
 
 
-def _enriquecer(itens: list[dict]) -> None:
+def _enriquecer(itens: list[dict], ctx: ContextoTurno) -> None:
     """Lê as primeiras páginas em paralelo e anexa o texto. Só com título e trecho,
     o modelo tendia a completar o que faltava (inventou um placar a partir de
-    manchetes de pré-jogo). Falha ao ler uma página não derruba a busca."""
+    manchetes de pré-jogo). Falha ao ler uma página não derruba a busca.
+    Cada URL de resultado é dado externo: passa pelo portão como qualquer outra,
+    com o contexto do turno passado explicitamente para cada thread."""
     alvo = [i for i in itens[:LER_AUTOMATICO] if i.get("url") and "conteudo" not in i]
     if not alvo:
         return
 
     def ler(item: dict) -> None:
         try:
-            r = _ler_texto(item["url"])  # texto cru: a cerca é posta uma vez só, aqui
-        except Exception:
+            r = _ler_texto(item["url"], ctx, "enriquecimento")  # texto cru: a cerca é posta uma vez só, aqui
+        except Exception:  # noqa: BLE001
             return
         if r.get("texto"):
             item["conteudo"] = delimitar(r["texto"][:LIMITE_CONTEUDO_AUTO])
@@ -500,81 +562,117 @@ def _enriquecer(itens: list[dict]) -> None:
         list(pool.map(ler, alvo))
 
 
-def url_permitida(url: str) -> bool:
-    """Só http(s) para endereços públicos. Bloqueia localhost e rede interna:
-    uma página maliciosa não pode fazer a Athena acessar o Ollama, o roteador etc."""
-    partes = urlparse(url)
-    if partes.scheme not in ("http", "https") or not partes.hostname:
-        return False
-    try:
-        if partes.port not in (None, 80, 443):
-            return False
-        enderecos = {info[4][0] for info in socket.getaddrinfo(partes.hostname, None)}
-    except (socket.gaierror, ValueError):
-        return False
-    for endereco in enderecos:
-        ip = ipaddress.ip_address(endereco.split("%")[0])
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-                or ip.is_multicast or ip.is_unspecified or ip in _CGNAT):
-            return False
-    # Limite conhecido: DNS rebinding (o httpx resolve o nome de novo ao conectar).
-    # Aceitável pra uso pessoal; documentado em docs/decisoes/002.
-    return True
-
-
-# 100.64.0.0/10 não é "privado" pro Python, mas é a faixa da Tailscale (Etapa 2.5):
-# uma página não pode fazer a Athena acessar o servidor dela pelo IP da Tailscale.
-_CGNAT = ipaddress.ip_network("100.64.0.0/10")
-
-
 @ferramenta(
     "ler_pagina",
     "Lê o texto principal de uma página da internet (sem menus e propaganda). "
     "Use depois de buscar_web quando os trechos não tiverem a resposta.",
     {"url": {"type": "string", "description": "endereço completo, começando com https://"}},
     ["url"],
+    saida_externa=True,
 )
-def ler_pagina(url: str) -> dict:
-    r = _ler_texto(url)
+def ler_pagina(url: str, *, ctx: ContextoTurno | None = None) -> dict:
+    r = _ler_texto(url, ctx, "pedido")
     if "erro" in r:
         return r
-    return {
+    resultado = {
         "aviso": AVISO_WEB,
         "url": r["url"],
         "texto": delimitar(r["texto"][:LIMITE_PAGINA]),
         "cortado": len(r["texto"]) > LIMITE_PAGINA,
+        "caracteres": len(r["texto"].strip()),  # o que comprova leitura (a cerca sozinha não conta)
     }
+    if "saltos" in r:
+        resultado["saltos"] = r["saltos"]
+    return resultado
 
 
-def _ler_texto(url: str) -> dict:
+_ERRO_RECUSA = {
+    "url_com_dado_restrito": "endereço não permitido: a URL tem dado protegido e não foi acessada",
+    "url_com_dado_pessoal": "endereço não permitido: a URL tem dado pessoal e não foi acessada",
+}
+_ERRO_SEM_PROTECAO = "endereço não permitido: proteção de dados indisponível neste turno"
+_ERRO_DESTINO = "endereço não permitido (só páginas públicas http/https)"
+
+
+_OBS_DESTINO = "o endereço não é permitido (só páginas públicas) e não foi acessado: não diga que leu"
+_OBS_FALHA_REDE = "não deu pra acessar o endereço agora (falha de rede, não de privacidade): não diga que leu"
+
+
+def _erro_de_recusa(recusa: rede.Recusa) -> dict:
+    if recusa.tipo == "operacional":  # DNS indisponível é falha, não dado pessoal barrado
+        return {"erro": "não consegui resolver o endereço agora", "falha": recusa.motivo, "obs": _OBS_FALHA_REDE}
+    if recusa.tipo == "destino":
+        return {"erro": _ERRO_DESTINO, "recusa": recusa.motivo, "tipo_recusa": "destino", "obs": _OBS_DESTINO}
+    texto = _ERRO_RECUSA.get(recusa.motivo, _ERRO_SEM_PROTECAO)
+    return {"erro": texto, "recusa": recusa.motivo, "tipo_recusa": "privacidade"}
+
+
+MAX_SALTOS = 5
+
+
+def _ler_texto(url: str, ctx: ContextoTurno | None, origem: str = "pedido") -> dict:
     """Baixa e extrai o texto da página, SEM cerca: {"url", "texto"} ou {"erro"}.
-    Quem entrega pro modelo (ler_pagina, _enriquecer) cerca uma vez só."""
+    Quem entrega pro modelo (ler_pagina, _enriquecer) cerca uma vez só.
+
+    Todo caminho de retorno leva `saltos` quando algo já saiu (F01.1 r3): estado de cada salto
+    sem URL — tentado (requisição iniciada), respondido (+ código HTTP), recusado (política,
+    antes do efeito), nao_tentado (falha antes do efeito, ex. DNS) ou falhou (durante a requisição)."""
     import trafilatura
 
-    # Redirecionamentos seguidos à mão: cada destino passa pela mesma checagem,
-    # senão uma página pública poderia redirecionar pra localhost.
+    saltos: list[dict] = []
+
+    def com_saltos(d: dict) -> dict:
+        if saltos:
+            d["saltos"] = [dict(x) for x in saltos]
+        return d
+
+    # Redirecionamentos seguidos à mão: cada salto passa pelo portão inteiro (privacidade,
+    # DNS, IP) e pelo contrato de tentativa, senão uma página pública poderia redirecionar
+    # pra localhost ou pra uma URL montada com dado protegido.
     corpo = b""
-    with httpx.Client(timeout=10, follow_redirects=False, headers=CABECALHOS) as cliente:
-        for _ in range(5):
-            if not url_permitida(url):
-                return {"erro": "endereço não permitido (só páginas públicas http/https)"}
-            with cliente.stream("GET", url) as resp:
-                if resp.is_redirect:
-                    url = str(resp.url.join(resp.headers.get("location", "")))
-                    continue
-                resp.raise_for_status()
-                tipo = resp.headers.get("content-type", "")
-                if "html" not in tipo and "text" not in tipo:
-                    return {"erro": f"não é uma página de texto ({tipo})"}
-                for pedaco in resp.iter_bytes():
-                    corpo += pedaco
-                    if len(corpo) >= MAX_BYTES_PAGINA:
-                        corpo = corpo[:MAX_BYTES_PAGINA]  # o último pedaço não passa do limite (auditoria do Bob)
+    try:
+        with httpx.Client(timeout=10, follow_redirects=False, headers=CABECALHOS, trust_env=False) as cliente:
+            for n in range(1, MAX_SALTOS + 1):
+                lib = rede.liberar_url(url, ctx, origem)
+                if isinstance(lib, rede.Recusa):
+                    if saltos:
+                        estado = "nao_tentado" if lib.tipo == "operacional" else "recusado"
+                        saltos.append({"salto": n, "estado": estado, "motivo": lib.motivo})
+                    return com_saltos(_erro_de_recusa(lib))
+                salto = {"salto": n, "estado": "tentado"}
+                with rede.tentativa(lib, ctx) as destino:
+                    saltos.append(salto)
+                    with cliente.stream("GET", destino) as resp:
+                        salto.update(estado="respondido", http=int(resp.status_code))
+                        if resp.is_redirect:
+                            url = str(resp.url.join(resp.headers.get("location", "")))
+                            origem = "redirecionamento"
+                            continue
+                        if resp.status_code >= 400:
+                            return com_saltos({"erro": f"a página respondeu HTTP {resp.status_code}",
+                                               "falha": "http_erro"})
+                        tipo = resp.headers.get("content-type", "")
+                        if "html" not in tipo and "text" not in tipo:
+                            return com_saltos({"erro": "não é uma página de texto", "falha": "tipo_nao_suportado"})
+                        for pedaco in resp.iter_bytes():
+                            corpo += pedaco
+                            if len(corpo) >= MAX_BYTES_PAGINA:
+                                corpo = corpo[:MAX_BYTES_PAGINA]  # o último pedaço não passa do limite (Bob)
+                                break
                         break
-                break
-        else:
-            return {"erro": "redirecionamentos demais"}
-    texto = trafilatura.extract(corpo, url=url, include_comments=False, include_tables=True) or ""
+            else:
+                return com_saltos({"erro": "redirecionamentos demais", "falha": "redirecionamentos_demais"})
+        # Extração também dentro do tratamento: falhar aqui não apaga o que já saiu.
+        texto = trafilatura.extract(corpo, url=url, include_comments=False, include_tables=True) or ""
+    except rede.ErroPortao:  # turno encerrado entre saltos: nenhuma tentativa nova começou
+        return com_saltos({"erro": "o turno acabou antes da leitura terminar", "recusa": "turno_encerrado",
+                           "tipo_recusa": "privacidade"})
+    except Exception as exc:  # noqa: BLE001 — só o tipo: a mensagem do httpx repete a URL
+        if saltos and saltos[-1]["estado"] == "tentado":
+            saltos[-1]["estado"] = "falhou"
+        falha = "extracao_falhou" if saltos and saltos[-1]["estado"] == "respondido" else "excecao"
+        return com_saltos({"erro": f"falha ao ler a página ({type(exc).__name__})", "falha": falha})
     if not texto.strip():
-        return {"erro": "não consegui extrair texto (página vazia ou montada por JavaScript)"}
-    return {"url": url, "texto": texto}
+        return com_saltos({"erro": "não consegui extrair texto (página vazia ou montada por JavaScript)",
+                           "falha": "sem_texto"})
+    return com_saltos({"url": url, "texto": texto})

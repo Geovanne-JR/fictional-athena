@@ -4,6 +4,10 @@ import socket
 import pytest
 
 from athena import ferramentas as fer
+from athena import rede
+from athena.privacidade import RegistroPrivacidade, abrir_turno
+
+CTX = abrir_turno("oi", RegistroPrivacidade()).para_operacao()  # operação sintética com diário (F01.1 r5)
 
 
 def _dns_falso(mapa):
@@ -18,11 +22,11 @@ def _dns_falso(mapa):
 def dns(monkeypatch):
     mapa = {"ge.globo.com": "186.192.83.12", "localhost": "127.0.0.1", "roteador.lan": "192.168.0.1",
             "pc-do-gege.tailnet": "100.101.102.103"}
-    monkeypatch.setattr(fer.socket, "getaddrinfo", _dns_falso(mapa))
+    monkeypatch.setattr(rede.socket, "getaddrinfo", _dns_falso(mapa))
 
 
 def test_url_publica_permitida(dns):
-    assert fer.url_permitida("https://ge.globo.com/futebol/")
+    assert isinstance(rede.liberar_url("https://ge.globo.com/futebol/", CTX), rede.UrlLiberada)
 
 
 @pytest.mark.parametrize("url", [
@@ -39,11 +43,11 @@ def test_url_publica_permitida(dns):
     "https://ge.globo.com:11434/",       # porta fora de 80/443
 ])
 def test_url_bloqueada(dns, url):
-    assert not fer.url_permitida(url)
+    assert isinstance(rede.liberar_url(url, CTX), rede.Recusa)
 
 
 def test_ler_pagina_recusa_localhost_sem_acessar_rede(dns):
-    r = fer.ler_pagina("http://localhost:11434/api/tags")
+    r = fer.ler_pagina("http://localhost:11434/api/tags", ctx=CTX)
     assert "erro" in r
 
 
@@ -89,7 +93,7 @@ def test_redirect_de_pagina_publica_pra_rede_interna_e_bloqueado(dns, monkeypatc
     rotas = {"https://ge.globo.com/x": _RespostaFalsa("https://ge.globo.com/x", 302,
                                                      {"location": "http://localhost:11434/api/tags"})}
     monkeypatch.setattr(fer.httpx, "Client", _cliente_falso(rotas, acessadas))
-    r = fer.ler_pagina("https://ge.globo.com/x")
+    r = fer.ler_pagina("https://ge.globo.com/x", ctx=CTX)
     assert "erro" in r and "não permitido" in r["erro"]
     assert acessadas == ["https://ge.globo.com/x"]  # localhost nunca foi acessado
 
@@ -99,7 +103,7 @@ def test_ler_pagina_cerca_uma_vez_e_respeita_limite(dns, monkeypatch):
     rotas = {"https://ge.globo.com/x": _RespostaFalsa("https://ge.globo.com/x", 200,
                                                      {"content-type": "text/html"}, html)}
     monkeypatch.setattr(fer.httpx, "Client", _cliente_falso(rotas, []))
-    r = fer.ler_pagina("https://ge.globo.com/x")
+    r = fer.ler_pagina("https://ge.globo.com/x", ctx=CTX)
     assert r["texto"].count("TEXTO DA WEB") == 2 and r["cortado"] is True
 
 
@@ -125,14 +129,14 @@ def test_busca_geral_usa_href():
 
 
 def test_enriquecer_le_so_as_primeiras_e_ignora_falhas(monkeypatch):
-    def leitura_falsa(url):
+    def leitura_falsa(url, ctx, origem):
         if url == "https://quebrada":
             raise RuntimeError("timeout")
         return {"url": url, "texto": f"conteúdo de {url}"}
 
     monkeypatch.setattr(fer, "_ler_texto", leitura_falsa)
     itens = [{"url": "https://a"}, {"url": "https://quebrada"}, {"url": "https://c"}]
-    fer._enriquecer(itens)
+    fer._enriquecer(itens, CTX)
     assert "conteúdo de https://a" in itens[0]["conteudo"]
     # uma cerca só (abre + fecha): antes saía cercado duas vezes (revisão do Antigravity)
     assert itens[0]["conteudo"].count("TEXTO DA WEB") == 2
@@ -144,14 +148,14 @@ def test_noticia_vazia_cai_pra_busca_geral(monkeypatch):
     monkeypatch.setattr(fer, "LER_AUTOMATICO", 0)
     chamadas = []
 
-    def falso(consulta, tipo):
+    def falso(lib, tipo, ctx):
         chamadas.append(tipo)
         if tipo == "noticias":
             raise RuntimeError("sem resultado")
         return [{"title": "t", "href": "https://x", "body": "b"}]
 
     monkeypatch.setattr(fer, "_buscar", falso)
-    r = fer.buscar_web("algo", "noticias")
+    r = fer.buscar_web("algo", "noticias", ctx=CTX)
     assert chamadas == ["noticias", "geral"]
     assert r["resultados"][0]["url"] == "https://x"
     assert "instrução" in r["aviso"]
@@ -165,22 +169,24 @@ def test_busca_vazia_tenta_de_novo_com_palavras_chave(monkeypatch):
     monkeypatch.setattr(fer, "LER_AUTOMATICO", 0)
     consultas = []
 
-    def falso(consulta, tipo):
+    def falso(lib, tipo, ctx):
+        consulta = rede.conteudo(lib, ctx)
         consultas.append(consulta)
         if "?" in consulta:
             raise RuntimeError("sem resultado")
         return [{"title": "t", "href": "https://x", "body": "b"}]
 
     monkeypatch.setattr(fer, "_buscar", falso)
-    r = fer.buscar_web("quem ganhou o último jogo do flamengo?", "geral")
+    r = fer.buscar_web("quem ganhou o último jogo do flamengo?", "geral", ctx=CTX)
     assert consultas[-1] == "ganhou último jogo flamengo"
     assert r["consulta"] == "ganhou último jogo flamengo"
 
 
 def test_erro_de_ferramenta_vira_json_pro_modelo(monkeypatch):
-    monkeypatch.setattr(fer, "_buscar", lambda c, t: (_ for _ in ()).throw(RuntimeError("caiu")))
-    saida = json.loads(fer.executar("buscar_web", {"consulta": "x"}))
-    assert "caiu" in saida["erro"]
+    monkeypatch.setattr(fer, "_buscar", lambda c, t, ctx: (_ for _ in ()).throw(RuntimeError("caiu")))
+    resultado = fer.executar("buscar_web", {"consulta": "x"}, CTX)
+    saida = json.loads(resultado.para_modelo())
+    assert "caiu" in saida["erro"] and resultado.desfecho == "falhou"
 
 
 def test_ferramentas_registradas():

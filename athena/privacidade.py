@@ -1,0 +1,767 @@
+"""
+Privacy Core (F01.1). Um lugar só para a política de dados, em etapas separadas:
+
+1. RECONHECER  `reconhecer(texto, registro)` → `Achado`s: onde está, que classe,
+   que rótulo. Não guarda o valor; guarda a posição e uma chave de equivalência.
+2. CLASSIFICAR as classes, da mais branda à mais grave: PESSOAL (contato,
+   endereço, identificador do perfil) < SEGREDO < RESTRITO (documentos, P-1).
+3. AUTORIZAR  `abrir_turno()` cria um `ContextoTurno` imutável: as permissões
+   valem só para aquela mensagem e só para o escopo realmente pedido.
+4. DECIDIR  `decidir_consulta()` / `decidir_url()` aplicam a política. Quem
+   EXECUTA (rede.py, ferramentas.py) fica fora daqui e só recebe o que passou.
+
+Garantias (P-1–P-3, ADR 008; docs/decisoes/propostas):
+- Restrito e segredo nunca saem por ferramenta genérica, nem a pedido.
+- Pessoal só sai com pedido explícito, atual e inequívoco naquele turno.
+- Negação, retratação, hipótese, condição futura e ambiguidade tiram a permissão.
+- Sem contexto, com contexto fechado ou com falha de classificação: nada sai.
+- Reconhecimento cobre as variantes testadas; não é detecção infalível.
+"""
+from __future__ import annotations
+
+import dataclasses
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Iterable
+from urllib.parse import unquote, unquote_plus
+
+from . import lexico, roteador
+
+MAX_TEXTO = 200_000   # reconhecimento acima disso falha (e quem chamou fecha)
+MAX_CONSULTA = 500    # consulta de busca maior que isso não é busca: recusa
+MIN_SEGREDO_CONHECIDO = 8
+MIN_DOCUMENTO_CONHECIDO = 5
+VIGENCIA_TURNO_S = 900  # rede de segurança: o núcleo encerra o turno ao terminar a resposta
+
+
+class Classe(StrEnum):
+    PESSOAL = "pessoal"
+    SEGREDO = "segredo"
+    RESTRITO = "restrito"
+
+
+_GRAVIDADE = {Classe.PESSOAL: 1, Classe.SEGREDO: 2, Classe.RESTRITO: 3}
+
+
+class ErroPrivacidade(RuntimeError):
+    """Falha ao obter a proteção. Quem depende dela fecha a operação."""
+
+
+@dataclass(frozen=True)
+class Achado:
+    classe: Classe
+    rotulo: str
+    inicio: int
+    fim: int
+    chave: str = field(default="", repr=False, compare=False)  # forma de equivalência (nunca exibida)
+    por_palavras: bool = field(default=False, repr=False, compare=False)
+    ambiguo: bool = field(default=False, repr=False, compare=False)  # extensão do segredo incerta
+    # r5: chaves de tudo o que foi fundido neste achado ((chave, por_palavras), ...). A exclusão
+    # de QUALQUER parte recusa o composto: não dá pra separar "Fulano" de "Fulano Silva" com segurança.
+    partes: tuple[tuple[str, bool], ...] = field(default=(), repr=False, compare=False)
+
+    def todas_as_partes(self) -> tuple[tuple[str, bool], ...]:
+        return self.partes or ((self.chave, self.por_palavras),)
+
+    @property
+    def marcador(self) -> str:
+        return f"[{self.classe}:{self.rotulo}]"
+
+    @property
+    def nome(self) -> str:
+        return f"{self.classe}:{self.rotulo}"
+
+
+# ─────────────────────────────────────────────────────────────
+#  1. Reconhecimento
+# ─────────────────────────────────────────────────────────────
+_SEP_DOC = r"[ ._-]?"
+_CPF = re.compile(rf"(?<!\d)(\d{{3}}){_SEP_DOC}(\d{{3}}){_SEP_DOC}(\d{{3}})[ ._/-]?(\d{{2}})(?!\d)")
+_CPF_MASCARA = re.compile(r"^\d{3}\.\d{3}\.\d{3}-\d{2}$")
+_TITULO = re.compile(rf"(?<!\d)(\d{{4}}){_SEP_DOC}(\d{{4}}){_SEP_DOC}(\d{{4}})(?!\d)")
+_ROTULO_CPF = re.compile(r"\bcpf\b[^\d\n]{0,15}$")
+_ROTULO_TITULO = re.compile(r"\b(titulo|inscricao eleitoral|eleitor)\b[^\d\n]{0,25}$")
+_DOC_ROTULADO = re.compile(
+    r"\b(rg|identidade|registro geral|cnh|carteira de motorista|habilitacao|passaporte|passport)\b"
+    r"[^\w\n]{0,3}(?:(?:n[o°º]|numero|num)\.?\s*)?(?:e\s+|eh\s+)?[:=#-]?\s*"
+    r"([a-z]{0,3}[ .-]?\d[\dx .\-/]{3,18}[\dx]|[a-z]{2}\d{6,7})\b"
+)
+_TIPO_DOC = {"rg": "rg", "identidade": "rg", "registro geral": "rg", "cnh": "cnh",
+             "carteira de motorista": "cnh", "habilitacao": "cnh", "passaporte": "passaporte", "passport": "passaporte"}
+
+# Rótulo FORTE: depois de "senha:"/"api key:" qualquer valor é segredo, alfabético ou não.
+# Rótulo FRACO ("token:", "chave:", "secret:") aparece em código e erro: só a exceção técnica
+# justificável ("token: expired", "chave: str", "tokens: tuple[Token]") deixa de ser segredo.
+_ROTULOS_FORTES = (r"senhas?|password|passwd|pwd|pin|cvv|otp|api[ _-]?key|apikey|secret[ _-]?key|client[ _-]?secret"
+                   r"|access[ _-]?token|private[ _-]?key|token de acesso|chave (?:de api|secreta|privada|de acesso|pix)"
+                   r"|codigo (?:de acesso|de verificacao|de seguranca|2fa|sms)")
+_ROTULOS_FRACOS = r"tokens?|secret|segredo|chave"
+_SEGREDO_ROTULADO = re.compile(
+    rf"\b(?:(?P<forte>{_ROTULOS_FORTES})|(?P<fraco>{_ROTULOS_FRACOS}))\b"
+    r"\s*(?:(?:do|da|de|dos|das|meu|minha)\s+[\w-]+\s*)?(?P<sep>:|=|\be\b|\beh\b)[ \t]*(?:\r?\n[ \t]*)?"
+)
+_VALOR_TECNICO = re.compile(
+    r"^(expired|expirad[oa]|invalid|invalid[oa]|missing|ausente|revoked|revogad[oa]|null|none|nil|undefined"
+    r"|empty|vazi[oa]|required|obrigatori[oa]|optional|str|int|bytes|bool|dict|list|string|tuple|any|true|false)"
+    r"(\[[^\]]*\]?)?[.,;:!?)]*$"
+)
+_FIM_DE_TRECHO = re.compile(r"[,;\n]|[.!?](?=\s|$)")
+_ASPAS_SEGREDO = {'"': '"', "'": "'", "“": "”", "«": "»"}
+_CREDENCIAL = re.compile(
+    r"\b(?:tvly-[A-Za-z0-9_-]{10,}|sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}"
+    r"|glpat-[A-Za-z0-9_-]{20,})"
+    r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*"
+)
+_CARTAO = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+_IIN = re.compile(r"^(4|5[1-5]|2[2-7]|3[47]|3[0568]|6011|65)")
+_ROTULO_CARTAO = re.compile(r"\b(cartao|credito|debito|card)\b[^\d\n]{0,20}$")
+
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL_EXTENSO = re.compile(r"\b([\w.+-]+)\s+arroba\s+([\w-]+(?:\s+ponto\s+[\w-]+)+)\b")
+_DDD = r"(?:1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])"
+_TELEFONE = re.compile(rf"(?<![\d+])(?:\+?55[ .-]?)?(?:\(\s?{_DDD}\s?\)|{_DDD})[ .-]?9?[ .-]?\d{{4}}[ .-]?\d{{4}}(?!\d)")
+_CEP = re.compile(r"(?<!\d)\d{5}-\d{3}(?!\d)|\bcep\b\W{0,3}\d{8}(?!\d)")
+_LOGRADOURO = r"(?:rua|r\.|avenida|av\.?|travessa|tv\.|alameda|al\.|rodovia|estrada|praca|largo|viela|beco)"
+_COMPLEMENTO = r"(?:quadra|qd\.?|conjunto|conj\.?|cj\.?|lote|lt\.?|casa|cs\.?|bloco|bl\.?|apartamento|apto\.?|apt\.?|ap\.?|torre|sala)"
+_PECA = rf"\s*[,-]?\s*{_COMPLEMENTO}\s*(?:\d{{1,5}}[a-z]?|[a-z])\b"
+_ENDERECO = re.compile(
+    rf"\b{_LOGRADOURO}\s+(?:[\w'.-]+[,\s]\s*){{1,6}}?(?:n[o°º]\.?\s*)?(?:\d{{1,5}}[a-z]?|s/n)\b(?:{_PECA})*"
+    rf"|\b(?:sqn|sqs|sqsw|sqnw|shin|shis|qn[a-r])\s*\d{{1,4}}\b(?:{_PECA})*"
+    rf"|\b{_COMPLEMENTO}\s*(?:\d{{1,5}}[a-z]?|[a-z])\b(?:{_PECA})+"
+)
+_DIGITOS = re.compile(r"(?<!\d)\d(?:[ ._()/-]{0,2}\d){7,18}(?!\d)")
+_PALAVRA = re.compile(r"[^\W_]+")
+
+
+def _so_digitos(t: str) -> str:
+    return re.sub(r"\D", "", t)
+
+
+def _alfanumerico(t: str) -> str:
+    """Forma de equivalência de documento: 'ab 123.456' → 'AB123456'."""
+    return re.sub(r"[^0-9A-Za-z]", "", t).upper()
+
+
+_SEPARADOR_DOC = frozenset(" ._/-")
+
+
+def _ocorrencias_compactas(texto: str, chave: str) -> Iterable[tuple[int, int]]:
+    """Onde `chave` (alfanumérica, maiúscula) aparece no texto, aceitando um separador
+    ' ._/-' entre caracteres e exigindo fronteira: 'ab-123456' casa; 'xab123456' não."""
+    pos = [i for i, c in enumerate(texto) if c.isascii() and c.isalnum()]
+    compacto = "".join(texto[i].upper() for i in pos)
+    n = len(chave)
+    k = compacto.find(chave)
+    while k != -1:
+        ini, fim = pos[k], pos[k + n - 1] + 1
+        lacunas_ok = all(pos[j + 1] - pos[j] == 1 or (pos[j + 1] - pos[j] == 2 and texto[pos[j] + 1] in _SEPARADOR_DOC)
+                         for j in range(k, k + n - 1))
+        fronteira = (ini == 0 or not texto[ini - 1].isalnum()) and (fim == len(texto) or not texto[fim].isalnum())
+        if lacunas_ok and fronteira:
+            yield ini, fim
+        k = compacto.find(chave, k + 1)
+
+
+def cpf_valido(d: str) -> bool:
+    if len(d) != 11 or d == d[0] * 11:
+        return False
+    for n in (9, 10):
+        soma = sum(int(d[i]) * (n + 1 - i) for i in range(n))
+        if (soma * 10) % 11 % 10 != int(d[n]):
+            return False
+    return True
+
+
+def titulo_valido(d: str) -> bool:
+    """Título de eleitor: 8 dígitos sequenciais, UF (01–28) e dois verificadores."""
+    if len(d) != 12 or d == d[0] * 12:
+        return False
+    uf = int(d[8:10])
+    if not 1 <= uf <= 28:
+        return False
+
+    def ajustar(resto: int) -> int:
+        if resto == 10:
+            return 0
+        return 1 if resto == 0 and uf in (1, 2) else resto
+
+    dv1 = ajustar(sum(int(d[i]) * (i + 2) for i in range(8)) % 11)
+    dv2 = ajustar((int(d[8]) * 7 + int(d[9]) * 8 + dv1 * 9) % 11)
+    return dv1 == int(d[10]) and dv2 == int(d[11])
+
+
+def luhn_valido(d: str) -> bool:
+    soma = 0
+    for i, c in enumerate(reversed(d)):
+        n = int(c)
+        if i % 2:
+            n = n * 2 - 9 if n > 4 else n * 2
+        soma += n
+    return soma % 10 == 0
+
+
+def _digitos_telefone(d: str) -> str:
+    return d[2:] if len(d) in (12, 13) and d.startswith("55") else d
+
+
+def _parece_credencial(valor: str) -> bool:
+    """'senha é forte' não é senha; 'senha é Hx9-kq2' é."""
+    return len(valor) >= 4 and (any(c.isdigit() for c in valor) or not valor.isalpha()
+                                or (valor != valor.lower() and valor != valor.upper()))
+
+
+_FORMA_DE_CHAVE = re.compile(r"[A-Za-z0-9_\-.~+/=]{8,}")
+
+
+def _parece_chave(valor: str) -> bool:
+    return bool(_FORMA_DE_CHAVE.fullmatch(valor)) and any(c.isdigit() for c in valor) \
+        and any(c.isalpha() for c in valor)
+
+
+def _documentos(texto: str, dob: str) -> Iterable[Achado]:
+    # Rotulados primeiro: no empate de gravidade, o rótulo explícito ("CNH nº ...") nomeia o achado.
+    for m in _DOC_ROTULADO.finditer(dob):
+        chave = _alfanumerico(m.group(2))
+        if len(chave) >= MIN_DOCUMENTO_CONHECIDO and any(c.isdigit() for c in chave):
+            yield Achado(Classe.RESTRITO, _TIPO_DOC.get(m.group(1), "documento"), m.start(2), m.end(2), chave)
+    for m in _CPF.finditer(texto):
+        d = "".join(m.groups())
+        rotulado = bool(_ROTULO_CPF.search(dob[max(0, m.start() - 25):m.start()]))
+        if rotulado or cpf_valido(d) or _CPF_MASCARA.match(m.group()):
+            yield Achado(Classe.RESTRITO, "cpf", m.start(), m.end(), d)
+    for m in _TITULO.finditer(texto):
+        d = "".join(m.groups())
+        if titulo_valido(d) or _ROTULO_TITULO.search(dob[max(0, m.start() - 35):m.start()]):
+            yield Achado(Classe.RESTRITO, "titulo_eleitor", m.start(), m.end(), d)
+
+
+def _segredos(texto: str, dob: str) -> Iterable[Achado]:
+    for m in _SEGREDO_ROTULADO.finditer(dob):
+        if (achado := _segredo_rotulado(texto, dob, m)) is not None:
+            yield achado
+    for m in _CREDENCIAL.finditer(texto):
+        yield Achado(Classe.SEGREDO, "credencial", m.start(), m.end(), m.group())
+    for m in _CARTAO.finditer(texto):
+        d = _so_digitos(m.group())
+        if not 13 <= len(d) <= 19 or not luhn_valido(d):
+            continue
+        agrupado = bool(re.search(r"[ -]", m.group()))
+        rotulado = bool(_ROTULO_CARTAO.search(dob[max(0, m.start() - 30):m.start()]))
+        if agrupado or rotulado or _IIN.match(d):
+            yield Achado(Classe.SEGREDO, "cartao", m.start(), m.end(), d)
+
+
+def _segredo_rotulado(texto: str, dob: str, m: re.Match) -> Achado | None:
+    ini = m.end()
+    if ini >= len(texto):
+        return None
+    fecha = _ASPAS_SEGREDO.get(texto[ini])
+    if fecha and (f := texto.find(fecha, ini + 1)) > ini + 1:  # 'senha: "azul violeta"' tem extensão certa
+        return Achado(Classe.SEGREDO, "senha", ini + 1, f, texto[ini + 1:f])
+    primeira = re.match(r"[^\s,;]+", texto[ini:])
+    if not primeira:
+        return None
+    valor = primeira.group().rstrip(".!?)")
+    if not valor:
+        return None
+    explicito = m.group("sep") in (":", "=")
+    if m.group("forte"):
+        segredo = explicito or _parece_credencial(valor)
+    elif explicito:
+        segredo = not _VALOR_TECNICO.match(lexico.normalizar(primeira.group()))
+    else:
+        segredo = _parece_chave(valor)  # "o segredo é a persistência" é frase, não segredo
+    if not segredo:
+        return None
+    fim_valor = ini + len(valor)
+    corte = _FIM_DE_TRECHO.search(texto, fim_valor)
+    fim_trecho = corte.start() if corte else len(texto)
+    if any(c.isalnum() for c in texto[fim_valor:fim_trecho]):
+        # "senha: azul violeta coral": não dá pra saber onde a senha acaba. Protege até o fim do trecho
+        # e marca como ambíguo: consulta com isso é recusada inteira (não sai pedaço).
+        return Achado(Classe.SEGREDO, "senha", ini, fim_trecho, texto[ini:fim_trecho].strip(), ambiguo=True)
+    return Achado(Classe.SEGREDO, "senha", ini, fim_valor, valor)
+
+
+def _contatos(texto: str, dob: str) -> Iterable[Achado]:
+    for m in _EMAIL.finditer(texto):
+        yield Achado(Classe.PESSOAL, "email", m.start(), m.end(), m.group().lower())
+    for m in _EMAIL_EXTENSO.finditer(dob):
+        dominio = re.sub(r"\s+ponto\s+", ".", m.group(2))
+        yield Achado(Classe.PESSOAL, "email", m.start(), m.end(), f"{m.group(1)}@{dominio}")
+    for m in _TELEFONE.finditer(texto):
+        d = _so_digitos(m.group())
+        formatado = m.group() != d
+        if formatado and len(d) in (10, 11, 12, 13) or (len(d) == 11 and d[2] == "9") \
+                or (len(d) == 13 and d.startswith("55") and d[4] == "9"):
+            yield Achado(Classe.PESSOAL, "telefone", m.start(), m.end(), _digitos_telefone(d))
+    for m in _CEP.finditer(dob):
+        yield Achado(Classe.PESSOAL, "cep", m.start(), m.end(), _so_digitos(m.group()))
+    for m in _ENDERECO.finditer(dob):
+        chave = " ".join(_PALAVRA.findall(m.group()))
+        yield Achado(Classe.PESSOAL, "endereco", m.start(), m.end(), chave, por_palavras=True)
+
+
+@dataclass(frozen=True)
+class ValorConhecido:
+    tipo: str   # termo | digitos | email | literal | documento
+    chave: str = field(repr=False)
+    classe: Classe = Classe.PESSOAL
+    rotulo: str = "perfil"
+
+
+def _conhecidos(texto: str, dob: str, registro: RegistroPrivacidade) -> Iterable[Achado]:
+    if not registro.valores:
+        return
+    palavras = [(m.start(), m.end(), m.group()) for m in _PALAVRA.finditer(dob)]
+    seq = [p for _, _, p in palavras]
+    digitos = [(m.start(), m.end(), _so_digitos(m.group())) for m in _DIGITOS.finditer(texto)]
+    emails = [(m.start(), m.end(), m.group().lower()) for m in _EMAIL.finditer(texto)]
+    for v in registro.valores:
+        if v.tipo == "termo":
+            alvo = v.chave.split()
+            n = len(alvo)
+            for i in range(len(seq) - n + 1):
+                if seq[i:i + n] == alvo:
+                    yield Achado(v.classe, v.rotulo, palavras[i][0], palavras[i + n - 1][1], v.chave, True)
+        elif v.tipo == "digitos":
+            for ini, fim, d in digitos:
+                if d == v.chave or _digitos_telefone(d) == v.chave:
+                    yield Achado(v.classe, v.rotulo, ini, fim, v.chave)
+        elif v.tipo == "email":
+            for ini, fim, e in emails:
+                if e == v.chave:
+                    yield Achado(v.classe, v.rotulo, ini, fim, v.chave)
+        elif v.tipo == "documento":
+            for ini, fim in _ocorrencias_compactas(texto, v.chave):
+                yield Achado(v.classe, v.rotulo, ini, fim, v.chave)
+        elif v.tipo == "literal":
+            pos = texto.find(v.chave)
+            while pos != -1:
+                yield Achado(v.classe, v.rotulo, pos, pos + len(v.chave), v.chave)
+                pos = texto.find(v.chave, pos + 1)
+
+
+def _fundir(achados: list[Achado]) -> tuple[Achado, ...]:
+    """Sobreposição vira um achado só, com a classe mais grave (e o maior trecho)."""
+    saida: list[Achado] = []
+    for a in sorted(achados, key=lambda a: (a.inicio, -a.fim)):
+        if saida and a.inicio < saida[-1].fim:
+            b = saida[-1]
+            grave = a if _GRAVIDADE[a.classe] > _GRAVIDADE[b.classe] else b
+            saida[-1] = Achado(grave.classe, grave.rotulo, b.inicio, max(a.fim, b.fim), grave.chave,
+                               grave.por_palavras, a.ambiguo or b.ambiguo,
+                               tuple(dict.fromkeys(b.todas_as_partes() + a.todas_as_partes())))
+        else:
+            saida.append(a)
+    return tuple(saida)
+
+
+def reconhecer(texto: str, registro: RegistroPrivacidade | None = None) -> tuple[Achado, ...]:
+    if not isinstance(texto, str):
+        raise ErroPrivacidade("texto inválido")
+    if len(texto) > MAX_TEXTO:
+        raise ErroPrivacidade("texto grande demais para classificar")
+    if not texto:
+        return ()
+    dob = lexico.dobrar(texto)
+    achados = [*_documentos(texto, dob), *_segredos(texto, dob), *_contatos(texto, dob)]
+    if registro is not None:
+        achados += _conhecidos(texto, dob, registro)
+    return _fundir(achados)
+
+
+def rotulos(achados: Iterable[Achado]) -> tuple[str, ...]:
+    return tuple(sorted({a.nome for a in achados}))
+
+
+# ─────────────────────────────────────────────────────────────
+#  Registro: o que já se sabe que é protegido (perfil + sessão, só em RAM)
+# ─────────────────────────────────────────────────────────────
+_ROTULOS_PESSOAIS = re.compile(r"^\s*[-*]?\s*(nome|apelidos?|bairro|endere[cç]o|rua)\s*:\s*(.+)$", re.I | re.M)
+_PALAVRAS_COMUNS = {"prefere", "ser", "chamado", "chamada", "de", "da", "do", "dos", "das", "e"}
+
+
+def identificadores_do_perfil(perfil: str, nome_usuario: str = "") -> set[str]:
+    """Nome, apelidos e bairro/endereço do perfil, mais o nome configurado (ADR 008)."""
+    sem_acento = lexico.normalizar
+    ids: set[str] = set()
+    for rotulo, valor in _ROTULOS_PESSOAIS.findall(perfil):
+        rotulo = sem_acento(rotulo)
+        if rotulo in ("bairro", "endereco", "rua"):
+            # O lugar inteiro e também sem "de/da/do": a busca de reserva tira essas palavras (Codex).
+            palavras_lugar = [w.strip(".,;:!?\"'()") for w in sem_acento(valor).split()]
+            palavras_lugar = [w for w in palavras_lugar if w]
+            ids.add(" ".join(palavras_lugar))
+            ids.add(" ".join(w for w in palavras_lugar if w not in _PALAVRAS_COMUNS))
+            continue
+        if rotulo.startswith("apelido"):
+            ids.update(sem_acento(a.strip(" .")) for a in re.split(r"[,;/]", valor))
+            continue
+        # Nome: completo, pares seguidos e o primeiro nome. Sobrenome sozinho NÃO:
+        # "Silva" sozinho apagaria "Marina Silva" de uma busca legítima.
+        nome, _, resto = valor.partition(";")
+        palavras = [sem_acento(p) for p in re.findall(r"[\wÀ-ÿ]+", nome) if sem_acento(p) not in _PALAVRAS_COMUNS]
+        if palavras:
+            ids.add(" ".join(palavras))
+            ids.add(palavras[0])
+            ids.update(" ".join(palavras[i:i + 2]) for i in range(len(palavras) - 1))
+        if m := re.search(r"chamad[oa] de ([\wÀ-ÿ]+)", resto, re.I):
+            ids.add(sem_acento(m.group(1)))
+    if nome_usuario.strip():
+        ids.add(sem_acento(nome_usuario.strip()))
+    # Comparação é por palavra: "rua modelo, 123" vira "rua modelo 123".
+    return {" ".join(_PALAVRA.findall(i)) for i in ids if len(i) >= 3} - {""}
+
+
+@dataclass(frozen=True)
+class RegistroPrivacidade:
+    valores: frozenset[ValorConhecido] = field(default_factory=frozenset)
+
+    def __repr__(self) -> str:  # nunca imprimir valores
+        return f"RegistroPrivacidade({len(self.valores)} valores)"
+
+    @classmethod
+    def do_perfil(cls, perfil: str, nome_usuario: str = "", segredos: Iterable[str | None] = ()) -> RegistroPrivacidade:
+        valores = {ValorConhecido("termo", t) for t in identificadores_do_perfil(perfil, nome_usuario)}
+        valores |= {ValorConhecido("literal", s, Classe.SEGREDO, "conhecido")
+                    for s in segredos if s and len(s) >= MIN_SEGREDO_CONHECIDO}
+        return cls(frozenset(valores)).aprender(perfil)
+
+    def aprender(self, texto: str) -> RegistroPrivacidade:
+        """Valores protegidos reconhecidos no texto passam a ser conhecidos na sessão (RAM),
+        para pegar a mesma senha/CPF/telefone depois, mesmo sem rótulo ou em outra grafia."""
+        novos = set()
+        for a in reconhecer(texto, None):
+            if not a.chave or a.por_palavras:
+                continue
+            if a.rotulo == "email":
+                novos.add(ValorConhecido("email", a.chave, a.classe, a.rotulo))
+            elif a.classe == Classe.RESTRITO or a.rotulo == "cartao":
+                # Documento guarda a forma alfanumérica: 'AB123456' sem rótulo depois continua protegido.
+                chave = _alfanumerico(a.chave or texto[a.inicio:a.fim])
+                if len(chave) >= MIN_DOCUMENTO_CONHECIDO:
+                    novos.add(ValorConhecido("documento", chave, a.classe, a.rotulo))
+            elif a.classe == Classe.SEGREDO:
+                trecho = texto[a.inicio:a.fim].strip()
+                novos.add(ValorConhecido("literal", trecho, a.classe, a.rotulo))
+                if a.ambiguo and (primeira := trecho.split()[0]) and len(primeira) >= 4:
+                    novos.add(ValorConhecido("literal", primeira, a.classe, a.rotulo))
+            elif a.chave.isdigit():
+                novos.add(ValorConhecido("digitos", a.chave, a.classe, a.rotulo))
+                if a.rotulo == "telefone" and len(a.chave) == 11:
+                    novos.add(ValorConhecido("digitos", a.chave[2:], a.classe, a.rotulo))  # sem DDD
+        return self if novos <= self.valores else RegistroPrivacidade(self.valores | frozenset(novos))
+
+
+# ─────────────────────────────────────────────────────────────
+#  3. Autorização por turno
+# ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Permissao:
+    escopo: str                                     # "consulta" | "url"
+    palavras: str = field(default="", repr=False)   # " palavras do pedido normalizadas "
+    chaves: frozenset[str] = field(default_factory=frozenset, repr=False)
+    url: str = field(default="", repr=False)        # URL como ele escreveu (rede.py canonicaliza)
+
+
+class Vigencia:
+    """Única parte mutável do contexto: o turno acaba (encerrar) ou expira. Depois disso,
+    nem o contexto nem as liberações dele servem para nada.
+
+    Fronteira com o encerramento concorrente (F01.1 r3): uma tentativa externa COMEÇA quando
+    `iniciar_tentativa()` devolve True, sob a mesma trava de `encerrar()`. Depois que
+    `encerrar()` retorna, nenhuma tentativa nova começa. A que já começou segue até o fim
+    (não há cancelamento retroativo) e fica contada em `em_andamento_no_encerramento`."""
+    __slots__ = ("_ativa", "expira", "_trava", "tentativas", "em_andamento", "em_andamento_no_encerramento")
+
+    def __init__(self, segundos: float = VIGENCIA_TURNO_S):
+        self._ativa, self.expira, self._trava = True, time.monotonic() + segundos, threading.Lock()
+        self.tentativas = self.em_andamento = 0
+        self.em_andamento_no_encerramento = None
+
+    @property
+    def ativa(self) -> bool:
+        return self._ativa and time.monotonic() < self.expira
+
+    def iniciar_tentativa(self) -> bool:
+        with self._trava:
+            if not self.ativa:
+                return False
+            self.tentativas += 1
+            self.em_andamento += 1
+            return True
+
+    def terminar_tentativa(self) -> None:
+        with self._trava:
+            self.em_andamento -= 1
+
+    def encerrar(self) -> None:
+        with self._trava:
+            if self._ativa:
+                self.em_andamento_no_encerramento = self.em_andamento
+            self._ativa = False
+
+    def __copy__(self):  # cópia do contexto compartilha a MESMA vigência (encerrar vale para todas)
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class DiarioDeEfeitos:
+    """Efeitos externos ADMITIDOS numa operação (F01.1 r4), registrados pela própria admissão
+    (rede._admitir), não pela ferramenta: o registro sobrevive a qualquer caminho de retorno,
+    inclusive exceção. Só tipo e estado (dns/busca/http; iniciado/concluido/falhou), sem destino."""
+    __slots__ = ("_itens", "_trava")
+
+    def __init__(self):
+        self._itens: list[dict] = []
+        self._trava = threading.Lock()
+
+    def iniciar(self, tipo: str) -> dict:
+        item = {"tipo": tipo, "estado": "iniciado"}
+        with self._trava:
+            self._itens.append(item)
+        return item
+
+    def terminar(self, item: dict, ok: bool) -> None:
+        with self._trava:
+            item["estado"] = "concluido" if ok else "falhou"
+
+    def lista(self) -> tuple[dict, ...]:
+        with self._trava:
+            return tuple(dict(i) for i in self._itens)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+@dataclass(frozen=True)
+class ContextoTurno:
+    id: str
+    registro: RegistroPrivacidade = field(repr=False)
+    permissoes: tuple[Permissao, ...] = field(default=(), repr=False)
+    impedimentos: tuple[str, ...] = ()
+    valido: bool = True
+    motivo: str = ""
+    vigencia: Vigencia = field(default_factory=Vigencia, repr=False, compare=False)
+    excluidos: frozenset[str] = field(default_factory=frozenset, repr=False)  # chaves excluídas explicitamente
+    excluidos_palavras: str = field(default="", repr=False)                    # " palavras excluídas "
+    efeitos: DiarioDeEfeitos | None = field(default=None, repr=False, compare=False)
+
+    def para_operacao(self) -> ContextoTurno:
+        """Mesmo turno (mesma vigência, permissões e id), com diário de efeitos próprio."""
+        return dataclasses.replace(self, efeitos=DiarioDeEfeitos())
+
+    def excluido(self, achado: Achado) -> bool:
+        """Exclusão explícita prevalece: mesma chave de equivalência ou mesmo termo por palavras,
+        em QUALQUER parte do identificador (fundido ou não)."""
+        termos = {w for w in self.excluidos_palavras.split() if len(w) >= 3}
+        for chave, por_palavras in achado.todas_as_partes():
+            if chave and chave in self.excluidos:
+                return True
+            if por_palavras and self.excluidos_palavras and f" {chave} " in self.excluidos_palavras:
+                return True
+            # Parte excluída que integra o composto ("Fulano Silva Souza", exceto "Souza"): não dá
+            # pra separar com segurança, então o composto inteiro fica de fora.
+            if por_palavras and termos & set(chave.split()):
+                return True
+        return False
+
+    @property
+    def vigente(self) -> bool:
+        return self.valido and self.vigencia.ativa
+
+    def encerrar(self) -> None:
+        self.vigencia.encerrar()
+
+    def permite(self, escopo: str, achado: Achado) -> bool:
+        if not self.vigente or achado.classe != Classe.PESSOAL:
+            return False  # restrito e segredo não se autorizam
+        if self.excluido(achado):
+            return False
+        for p in self.permissoes:
+            if p.escopo != escopo:
+                continue
+            if achado.chave and achado.chave in p.chaves:
+                return True
+            if achado.por_palavras and f" {achado.chave} " in p.palavras:
+                return True
+        return False
+
+    def urls_pedidas(self) -> tuple[str, ...]:
+        return tuple(p.url for p in self.permissoes if p.escopo == "url" and self.vigente)
+
+
+def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None) -> ContextoTurno:
+    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo)
+
+
+def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTurno:
+    """Contexto imutável do turno. Qualquer falha devolve contexto FECHADO."""
+    if not isinstance(registro, RegistroPrivacidade):
+        return contexto_fechado("registro_indisponivel")
+    try:
+        registro = registro.aprender(texto)
+        analise = lexico.analisar(texto)
+        impedimentos: list[str] = []
+        if not analise.disponivel:
+            # R56: sem vocabulário obrigatório, a conversa local segue, mas nada sai neste turno.
+            return contexto_fechado("lexico_indisponivel", registro)
+        if not analise.completa:
+            impedimentos.append("mensagem_longa_demais")
+        excl = roteador.exclusoes(analise)
+        excluidos: set[str] = set()
+        palavras_excluidas: list[str] = []
+        for trecho in excl.trechos:
+            excluidos |= {c for a in reconhecer(trecho, registro) for c, _ in a.todas_as_partes() if c}
+            palavras_excluidas.append(" ".join(_PALAVRA.findall(lexico.dobrar(trecho))))
+        permissoes: list[Permissao] = []
+        for it in roteador.intencoes_candidatas(analise):
+            if not it.inequivoca:
+                impedimentos.extend(it.impedimentos)
+                continue
+            if it.tipo == roteador.TipoIntencao.BUSCAR:
+                achados = reconhecer(it.escopo, registro)
+                if any(a.classe != Classe.PESSOAL for a in achados):
+                    impedimentos.append("restrito_nao_autorizavel")
+                palavras = " ".join(_PALAVRA.findall(lexico.dobrar(it.escopo)))
+                chaves = frozenset(a.chave for a in achados if a.classe == Classe.PESSOAL and a.chave)
+                permissoes.append(Permissao("consulta", f" {palavras} ", chaves))
+            elif it.tipo == roteador.TipoIntencao.LER_URL:
+                permissoes.append(Permissao("url", url=it.escopo))
+        if excl.indeterminada:
+            # "exceto meu apelido": não dá pra saber o escopo com segurança, então nada pessoal é autorizado.
+            permissoes, impedimentos = [], [*impedimentos, "exclusao_indeterminada"]
+        return ContextoTurno(secrets.token_hex(4), registro, tuple(permissoes), tuple(sorted(set(impedimentos))),
+                             excluidos=frozenset(excluidos),
+                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "")
+    except Exception:  # noqa: BLE001 — qualquer falha aqui fecha, nunca abre
+        return contexto_fechado("classificacao_falhou", registro)
+
+
+# ─────────────────────────────────────────────────────────────
+#  4. Decisão
+# ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Decisao:
+    permitido: bool
+    conteudo: str = field(default="", repr=False)  # o que pode sair (consulta já sem os dados)
+    removidos: tuple[str, ...] = ()                # rótulos, nunca valores
+    motivo: str = ""
+
+
+def _contexto_utilizavel(ctx: object) -> Decisao | None:
+    if not isinstance(ctx, ContextoTurno):
+        return Decisao(False, motivo="sem_contexto")
+    if not ctx.valido:
+        return Decisao(False, motivo=ctx.motivo or "protecao_indisponivel")
+    if not ctx.vigente:
+        return Decisao(False, motivo="turno_encerrado")
+    return None
+
+
+def _apagar(texto: str, achados: Iterable[Achado], marcar: bool = False) -> str:
+    for a in sorted(achados, key=lambda a: a.inicio, reverse=True):
+        texto = texto[:a.inicio] + (a.marcador if marcar else " ") + texto[a.fim:]
+    return texto
+
+
+def decidir_consulta(consulta: object, ctx: object) -> Decisao:
+    if (recusa := _contexto_utilizavel(ctx)) is not None:
+        return recusa
+    if not isinstance(consulta, str) or not consulta.strip():
+        return Decisao(False, motivo="consulta_invalida")
+    if len(consulta) > MAX_CONSULTA:
+        return Decisao(False, motivo="consulta_grande_demais")
+    try:
+        achados = reconhecer(consulta, ctx.registro)
+    except Exception:  # noqa: BLE001
+        return Decisao(False, motivo="classificacao_falhou")
+    tirar = [a for a in achados if not ctx.permite("consulta", a)]
+    if any(a.ambiguo for a in tirar):  # não se sabe onde o segredo acaba: não sai nada
+        return Decisao(False, "", rotulos(tirar), "segredo_de_extensao_ambigua")
+    texto = " ".join(_apagar(consulta, tirar).split())
+    if not any(c.isalnum() for c in texto):
+        return Decisao(False, "", rotulos(tirar), "so_dados_protegidos")
+    return Decisao(True, texto, rotulos(tirar), "liberada_com_remocao" if tirar else "liberada")
+
+
+def _vistas_de_url(url: str) -> set[str]:
+    """A URL como o servidor vai entender: decodificada (até 2 vezes), '+' como espaço
+    e host em Unicode. 'cpf%3D529...' ou 'fulano%2Dsilva' não escapam."""
+    vistas = {url, unquote(url), unquote(unquote(url)), unquote_plus(url)}
+    host = re.match(r"^[a-z]+://([^/?#:]+)", url, re.I)
+    if host and "xn--" in host.group(1).lower():
+        try:
+            vistas.add(host.group(1).encode("ascii").decode("idna"))
+        except UnicodeError:
+            vistas.add("xn--")  # não deu pra decodificar: a verificação segue com o resto
+    return vistas
+
+
+def decidir_url(url_canonica: str, ctx: object, *, pedida: bool = False) -> Decisao:
+    """URL não se edita: ou sai inteira, ou não sai. `pedida` = é exatamente a URL que
+    ele mandou ler neste turno (rede.py compara as formas canônicas)."""
+    if (recusa := _contexto_utilizavel(ctx)) is not None:
+        return recusa
+    if not isinstance(url_canonica, str) or not url_canonica:
+        return Decisao(False, motivo="url_invalida")
+    try:
+        achados = [a for v in _vistas_de_url(url_canonica) for a in reconhecer(v, ctx.registro)]
+    except Exception:  # noqa: BLE001
+        return Decisao(False, motivo="classificacao_falhou")
+    graves = [a for a in achados if a.classe != Classe.PESSOAL]
+    if graves:
+        return Decisao(False, "", rotulos(graves), "url_com_dado_restrito")
+    if any(ctx.excluido(a) for a in achados):  # exclusão explícita vence até a URL pedida
+        return Decisao(False, "", rotulos(achados), "url_com_dado_excluido")
+    if achados and not pedida:  # sobrou só dado pessoal: sai apenas se ele pediu esta URL
+        return Decisao(False, "", rotulos(achados), "url_com_dado_pessoal")
+    return Decisao(True, url_canonica, (), "liberada")
+
+
+def sanitizar(texto: object, fonte: RegistroPrivacidade | ContextoTurno | None = None) -> str:
+    """Troca valores protegidos por marcadores tipados ([restrito:cpf], [pessoal:email]).
+    Para mensagens de erro, eventos, logs e diário. Com um ContextoTurno, o que ele
+    pediu para buscar naquele turno continua visível (é o que de fato saiu)."""
+    if not isinstance(texto, str):
+        texto = str(texto)
+    ctx = fonte if isinstance(fonte, ContextoTurno) else None
+    registro = ctx.registro if ctx else fonte if isinstance(fonte, RegistroPrivacidade) else None
+    try:
+        achados = reconhecer(texto, registro)
+    except Exception:  # noqa: BLE001
+        return "[conteúdo omitido: proteção indisponível]"
+    tirar = [a for a in achados if not (ctx and ctx.permite("consulta", a))]
+    return _apagar(texto, tirar, marcar=True)
+
+
+def sanitizar_saida(texto: str, registro: RegistroPrivacidade | None) -> str:
+    """Texto da resposta antes de ir para a interface: mascara RESTRITO e SEGREDO reconhecidos.
+    Dado PESSOAL não (ela chama o Gegê pelo nome); proteção de contato na saída é F01.2.
+    Falha LEVANTA ErroPrivacidade: quem entrega decide a mensagem segura (nunca o texto cru)."""
+    achados = reconhecer(texto, registro)  # ErroPrivacidade sobe
+    return _apagar(texto, [a for a in achados if a.classe != Classe.PESSOAL], marcar=True)
+
+
+def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | ContextoTurno | None) -> dict:
+    """Argumentos de ferramenta para eventos/interfaces: só textos curtos e sanitizados."""
+    if not isinstance(argumentos, dict):
+        return {}
+    saida = {}
+    for k, v in list(argumentos.items())[:10]:
+        chave = re.sub(r"[^\w]", "", str(k))[:40] or "_"
+        saida[chave] = sanitizar(v if isinstance(v, str) else str(v), fonte)[:300]
+    return saida

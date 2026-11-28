@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import threading
 import time
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
@@ -134,8 +135,9 @@ class Servico:
                 # Como no terminal: despediu, libera a VRAM e a próxima conversa é nova.
                 self.athena.memoria.limpar()
                 self.athena.dormir()
-        except Exception:
-            log.exception("erro ao responder")
+        except Exception as exc:
+            # Só tipo e pilha de chamadas: a mensagem da exceção pode carregar dado da conversa.
+            log.error("erro ao responder (%s)\n%s", type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
             entregar({"tipo": "erro", "dado": "Deu um problema aqui do meu lado. Tenta de novo?"})
         finally:
             self.ultima_atividade = self.relogio()
@@ -161,11 +163,19 @@ class Servico:
     def historico(self) -> list[dict]:
         if not self.ocupada:
             self.expirar_se_parada()
+        if HISTORICO_PROTEGIDO:
+            return []  # modo protegido: texto cru da memória não sai por HTTP
         nome = {"user": "voce", "assistant": "athena"}
         turnos = list(self.athena.memoria.turnos)  # cópia: a thread da resposta pode mexer na lista
         return [{"de": nome[m["role"]], "texto": m["content"]}
                 for t in turnos for m in t
                 if m["role"] in nome and m.get("content")]
+
+
+# F01.1: o histórico da memória curta é texto cru (pode ter dado protegido que ele digitou).
+# Até existir histórico sanitizado (F01.2), o endpoint responde "indisponível" e a página
+# mantém o que já mostrou. O diário v1 continua desligado.
+HISTORICO_PROTEGIDO = True
 
 
 def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int = 30,
@@ -259,7 +269,8 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
     def historico(request: Request):
         if erro := exigir_login(request):
             return erro
-        return {"mensagens": servico.historico(), "ocupada": servico.ocupada}
+        return {"mensagens": servico.historico(), "disponivel": not HISTORICO_PROTEGIDO,
+                "motivo": "historico_protegido" if HISTORICO_PROTEGIDO else "", "ocupada": servico.ocupada}
 
     @app.post("/api/limpar")
     def limpar(request: Request):

@@ -157,8 +157,11 @@ def test_ws_conversa_em_streaming(cliente, athena):
     tipos = [e["tipo"] for e in eventos]
     assert tipos == ["inicio", "texto", "metricas", "fim"]
     assert eventos[1]["dado"] == "Oi, Gegê!"
-    h = cliente.get("/api/historico", headers=BEARER).json()["mensagens"]
-    assert h == [{"de": "voce", "texto": "oi"}, {"de": "athena", "texto": "Oi, Gegê!"}]
+    # F01.1 r2: no modo protegido o histórico HTTP não devolve o texto cru (revisão do Codex);
+    # a conversa continua na memória curta.
+    h = cliente.get("/api/historico", headers=BEARER).json()
+    assert h["mensagens"] == [] and h["disponivel"] is False and h["motivo"] == "historico_protegido"
+    assert _memoria(athena) == [{"de": "voce", "texto": "oi"}, {"de": "athena", "texto": "Oi, Gegê!"}]
 
 
 def test_ws_ignora_lixo_e_mensagem_vazia(cliente):
@@ -183,6 +186,13 @@ def test_ws_ocupada_quando_ja_esta_respondendo(cliente, athena):
 
 
 # ---------- ciclo de vida ----------
+def _memoria(athena):
+    """O que está na memória curta (o histórico HTTP não mostra mais no modo protegido)."""
+    nome = {"user": "voce", "assistant": "athena"}
+    return [{"de": nome[m["role"]], "texto": m["content"]} for t in athena.memoria.turnos for m in t
+            if m["role"] in nome and m.get("content")]
+
+
 def _esperar_trava(servico, limite=3.0):
     fim = time.monotonic() + limite
     while servico.ocupada and time.monotonic() < fim:
@@ -196,7 +206,7 @@ def test_celular_caiu_no_meio_a_resposta_termina_e_fica_na_memoria(athena):
     assert servico.iniciar_resposta("oi", lambda ev: None)  # ninguém ouvindo
     assert servico.ocupada
     _esperar_trava(servico)
-    assert servico.historico()[-1] == {"de": "athena", "texto": "resposta inteira"}
+    assert _memoria(athena)[-1] == {"de": "athena", "texto": "resposta inteira"}
 
 
 def test_erro_no_nucleo_libera_a_trava(athena):
@@ -221,11 +231,11 @@ def test_sessao_expira_depois_de_muito_tempo_parado(athena):
     agora[0] += 29 * 60
     servico.iniciar_resposta("segunda", lambda ev: None)
     _esperar_trava(servico)
-    assert len(servico.historico()) == 4
+    assert len(_memoria(athena)) == 4
     agora[0] += 31 * 60
     servico.iniciar_resposta("terceira", lambda ev: None)
     _esperar_trava(servico)
-    assert [m["texto"] for m in servico.historico()][0] == "terceira"
+    assert [m["texto"] for m in _memoria(athena)][0] == "terceira"
 
 
 def test_despedida_libera_vram_e_comeca_conversa_nova(athena):
@@ -235,7 +245,7 @@ def test_despedida_libera_vram_e_comeca_conversa_nova(athena):
     servico.iniciar_resposta("boa noite, tchau", lambda ev: None)
     _esperar_trava(servico)
     assert athena.cerebro.descarregou == 1
-    assert servico.historico() == []
+    assert _memoria(athena) == []
 
 
 def test_desligar_o_servidor_libera_vram(athena):
@@ -319,9 +329,10 @@ def test_historico_some_quando_a_sessao_expirou(athena):
     servico = servidor.Servico(athena, sessao_minutos=30, relogio=lambda: agora[0])
     servico.iniciar_resposta("oi", lambda ev: None)
     _esperar_trava(servico)
-    assert len(servico.historico()) == 2
+    assert len(_memoria(athena)) == 2
     agora[0] += 31 * 60
-    assert servico.historico() == []
+    assert servico.historico() == []   # consultar o histórico ainda faz a sessão parada expirar
+    assert _memoria(athena) == []
 
 
 def test_resposta_espera_o_aquecimento(athena):
@@ -330,10 +341,10 @@ def test_resposta_espera_o_aquecimento(athena):
     servico._aquecendo.acquire()  # aquecimento em andamento
     servico.iniciar_resposta("oi", lambda ev: None)
     time.sleep(0.2)
-    assert servico.historico() == []  # ainda esperando
+    assert _memoria(athena) == []  # ainda esperando
     servico._aquecendo.release()
     _esperar_trava(servico)
-    assert len(servico.historico()) == 2
+    assert len(_memoria(athena)) == 2
 
 
 def test_sair_apaga_o_cookie_com_as_mesmas_flags(cliente):
