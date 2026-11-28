@@ -1,6 +1,6 @@
 # F-ADR-004 — Athena Lexicon mínimo e Cognitive Router
 
-**Data:** 2026-11-27 · **Status:** PROPOSTA (não ratificada) · **Marco:** Fênix F01.1 · **Decide:** Gegê
+**Data:** 2026-11-27 · **Status:** **VIGENTE** — ratificada em 28/11/2026 (decisão 009) · **Marco:** Fênix F01.1 · **Decide:** Gegê
 
 > Numeração provisória. Ideia do Gegê ("Portuguêsnário", dossiê §17). Esta é só a fatia mínima de F01.1.
 
@@ -50,3 +50,16 @@ A autorização da 008 era uma regex (`pesquis\w*|procur\w*|busc\w*` + 60 caract
 
 ## Revisão r5 (27/11/2026) — identificadores sobrepostos (no Privacy Core, sem vocabulário novo)
 A fusão de achados guarda as **partes** (chave e forma de cada achado fundido). A exclusão de qualquer parte (pela chave de equivalência ou por uma palavra significativa do trecho excluído) recusa o identificador composto inteiro: "pesquisa Fulano Silva, sem a palavra Fulano" não deixa "Fulano Silva" sair. A exclusão do composto também alcança as partes.
+
+## Ratificação (28/11/2026)
+Ratificada pelo Gegê em 28/11/2026, após o parecer externo do IBM Bob (decisão 009, `docs/auditoria/PARECER_BOB_F01_R4_2026-11-28.md`) sobre o código de `d000a54`.
+
+Bob, critérios C5 (Lexicon) e C6 (Router): **verificado no escopo**, sem bloqueador; F01.1: **CONSOLIDAR**.
+
+**Riscos residuais preservados (aceitos, não bloqueiam):**
+- Sem similaridade aproximada ("pesquiza" não autoriza).
+- Pedido posposto tratado de forma conservadora; "amanhã" depois do verbo é conteúdo, não adiamento.
+- Mensagem acima de 20 mil caracteres não sustenta autorização.
+- O ddgs com `backend="auto"` abriria vários provedores; a garantia é o backend fixo, conferido antes de executar.
+
+O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outros documentos citam este caminho. A numeração definitiva como ADR fica para decisão do Gegê.

@@ -1,6 +1,6 @@
 # F-ADR-002 — Persistência canônica (proposta curta para decisão em F01.2)
 
-**Data:** 2026-11-27 · **Status:** **DECISÃO ARQUITETURAL APROVADA pelo Gegê (27/11): SQLite unificado** · implementação F01.2 em revisão · **Marco:** Fênix F01.2 · **Decide:** Gegê
+**Data:** 2026-11-27 · **Status:** **VIGENTE** — decisão aprovada pelo Gegê (27/11: SQLite unificado); implementação até a r4 ratificada em 28/11/2026 (decisão 009) · **Marco:** Fênix F01.2 · **Decide:** Gegê
 
 > Só a comparação para orientar o spike da F01.2 (ROADMAP F01.2; ARQUITETURA_FENIX §5). Não escolhe esquema nem introduz banco.
 
@@ -95,3 +95,18 @@ Tudo verde, inclusive queda real de processo (`os._exit`) em 3 pontos da gravaç
 **Testes** (`tests/test_persistencia_windows.py`, 5 testes, um só para Windows): chave com `\n`/`\r` idêntica no disco e reaberta; escrita parcial que levanta exceção sem publicar nem ancorar; troca bloqueada por handle aberto, que levanta winerror 5/32, não ancora e recupera depois; substituição de destino existente; Windows sem fsync de diretório. Contra o código anterior, 3 falham.
 
 **Revisão independente.** Codex (somente leitura, material embutido, cota do plano ChatGPT): "aprovar com ressalvas", sem bloqueadores. As duas ressalvas foram atendidas: docstring alinhada ao contrato documentado e teste de falha que exercita o `MoveFileExW` de fato.
+
+## Ratificação (28/11/2026)
+Ratificada pelo Gegê em 28/11/2026, após o parecer externo do IBM Bob (decisão 009, `docs/auditoria/PARECER_BOB_F01_R4_2026-11-28.md`) sobre o código de `d000a54`.
+
+Bob, invariantes I1–I8: **verificado no escopo**, sem bloqueador; F01.2: **CONSOLIDAR**. A fronteira residual do Windows em I4 foi aceita.
+
+**Riscos residuais preservados (aceitos, não bloqueiam):**
+- I4 (Windows): a Microsoft não documenta atomicidade do `MoveFileExW` nem equivalência exata ao fsync de diretório sob perda de energia.
+- I3: variantes não normalizadas continuam sendo fatos distintos.
+- I5: programa externo lendo o arquivo não é controlado; nada já entregue é revogado.
+- I6/I8: um leitor externo pode adiar a limpeza do WAL indefinidamente.
+- Sem apagamento físico garantido em SSD, snapshots ou backups.
+- **Uso restrito a dados sintéticos**, isolado do núcleo, até decisão separada sobre a F03.
+
+O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outros documentos citam este caminho. A numeração definitiva como ADR fica para decisão do Gegê.

@@ -1,6 +1,6 @@
 # F-ADR-003 — Contexto de turno, resultado tipado e Self-Awareness mínima
 
-**Data:** 2026-11-27 · **Status:** PROPOSTA (não ratificada) · **Marco:** Fênix F01.1 · **Decide:** Gegê
+**Data:** 2026-11-27 · **Status:** **VIGENTE** — ratificada em 28/11/2026 (decisão 009) · **Marco:** Fênix F01.1 · **Decide:** Gegê
 
 > Numeração provisória. Self-Awareness entra aqui como extensão mínima, conforme o adendo de produto de 26/11 e a `ARQUITETURA_FENIX.md` §9.1. Não é consciência nem um segundo modelo.
 
@@ -52,3 +52,16 @@ Cada chamada do executor ganha `ctx.para_operacao()`: mesmo turno e mesma vigên
 
 ## Revisão r5 (27/11/2026) — contabilidade única de efeitos
 O diário é obrigatório na admissão. Cada efeito iniciado é contado uma vez, no diário da operação que o fez. Um resultado reaproveitado do cache do turno sai com `reaproveitado=True` e zero efeitos novos. Teste-invariante: a soma dos efeitos de todos os eventos de desfecho de um turno é igual ao que a rede falsa recebeu.
+
+## Ratificação (28/11/2026)
+Ratificada pelo Gegê em 28/11/2026, após o parecer externo do IBM Bob (decisão 009, `docs/auditoria/PARECER_BOB_F01_R4_2026-11-28.md`) sobre o código de `d000a54`.
+
+Bob, critérios C4 (Proteção da resposta) e C7 (Resultados tipados): **verificado no escopo**, sem bloqueador; F01.1: **CONSOLIDAR**.
+
+**Riscos residuais preservados (aceitos, não bloqueiam):**
+- Texto já exibido não é retirado; a correção só aparece no turno seguinte.
+- Streaming incremental aguarda entrega futura (hoje a rodada inteira é retida).
+- `Desfecho.PENDENTE` está reservado: nenhuma ferramenta atual é assíncrona.
+- O comportamento interno das bibliotecas externas foi avaliado só no ponto de chamada.
+
+O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outros documentos citam este caminho. A numeração definitiva como ADR fica para decisão do Gegê.

@@ -1,6 +1,6 @@
 # F-ADR-001 — Política única de dados e portão de rede
 
-**Data:** 2026-11-27 · **Status:** PROPOSTA (não ratificada) · **Marco:** Fênix F01.1 · **Autor:** Claude Code (implementação) · **Decide:** Gegê
+**Data:** 2026-11-27 · **Status:** **VIGENTE** — ratificada em 28/11/2026 (decisão 009) · **Marco:** Fênix F01.1 · **Autor:** Claude Code (implementação) · **Decide:** Gegê
 
 > Numeração provisória, conforme `ARQUITETURA_FENIX.md` §11. Não substitui nem reconstrói as ADRs 009/010 perdidas. Vira ADR numerada só depois da aprovação.
 
@@ -61,3 +61,16 @@ O Codex bloqueou a passagem para F01.2. Correções feitas sem trocar o desenho:
 ## Revisão r5 (27/11/2026) — encerramento técnico
 - A admissão do DNS está **dentro** de `rede.resolver(host, porta, ctx)`: chamada direta sem contexto de operação vigente não chega ao socket.
 - `_admitir` exige um contexto de **operação** (`ctx.para_operacao()`, com diário). O contexto do turno sozinho não faz efeito externo, e nenhuma rota documentada contorna isso.
+
+## Ratificação (28/11/2026)
+Ratificada pelo Gegê em 28/11/2026, após o parecer externo do IBM Bob (decisão 009, `docs/auditoria/PARECER_BOB_F01_R4_2026-11-28.md`) sobre o código de `d000a54`.
+
+Bob, critérios C1 (Privacy Core), C2 (Consentimento) e C3 (Admissão central): **verificado no escopo**, sem bloqueador; F01.1: **CONSOLIDAR**.
+
+**Riscos residuais preservados (aceitos, não bloqueiam):**
+- RG, CNH e passaporte só são reconhecidos com rótulo; texto de alta entropia sem rótulo não é segredo; nome colado em URL não é detectado.
+- Sarcasmo, correferência e paráfrase livre não são tratados; exclusão referencial vira `exclusao_indeterminada` (conservador).
+- DNS rebinding: o IP é validado na admissão, mas o httpx resolve de novo.
+- Proxy interno do ddgs/primp fica fora do portão; o proxy de ambiente é ignorado pelo httpx (`trust_env=False`).
+
+O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outros documentos citam este caminho. A numeração definitiva como ADR fica para decisão do Gegê.
