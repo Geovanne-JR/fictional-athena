@@ -31,7 +31,7 @@ Gegê (com Gemini/ChatGPT como consultores externos) define o problema → Claud
 ### Regras do Bob
 O Bob tem bastante poder de fogo e pode ser usado além dos marcos, mas sempre com rédea:
 - **Quando usar:** auditoria de segurança em toda entrega que toque rede, segredos, servidor ou ferramentas do sistema; segunda revisão de entregas grandes (junto com o Antigravity); debate de arquitetura e de próximos passos; desenho de testes; revisão de docs de decisão.
-- **Sempre somente leitura:** `bob run --mode ask --disable-tool-groups "edit,command,browser,mcp" --disable-mcp --disable-subagents`. O `bob run` pré-aprova ferramentas, então os grupos ficam bloqueados mesmo em modo `ask`.
+- **Sempre somente leitura:** `bob run --mode ask --disable-tool-groups "edit,execute,browser,mcp" --disable-mcp --disable-subagents`. O `bob run` pré-aprova ferramentas, então os grupos ficam bloqueados mesmo em modo `ask`. No Bob Shell 2.1.0 o grupo de comandos se chama `execute` (o antigo `command` não existe e seria ignorado em silêncio); confira os grupos com a versão instalada.
 - **Teto por chamada:** `--max-cost 3` e `--max-turns 30`; acima disso, só com o "ok" do Gegê.
 - **Escopo explícito:** cada chamada diz o que olhar (arquivos, diff ou pergunta). Repositório inteiro só se o Gegê pedir.
 - **Chave:** a `BOB_API_KEY` vai só para o processo do Bob e é apagada da sessão em seguida. A Athena nunca a lê.
