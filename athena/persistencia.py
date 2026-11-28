@@ -1,0 +1,422 @@
+"""
+Persistência canônica da Athena (F01.2) — SQLite unificado (F-ADR-002, decisão aprovada).
+
+Um banco só (`memoria.db`) guarda fatos, proveniência ESTRUTURADA (turno, tipo, canal e um
+HMAC do texto de origem já sanitizado — nenhum texto livre), apelidos, exclusões (tombstones
+HMAC), eventos sem valores e obrigações de limpeza. A chave HMAC fica ao lado (`chave.hmac`)
+e sua impressão é ancorada no banco. Mapa de invariantes I1–I8 e fronteiras: F-ADR-002.
+
+Fronteiras de concorrência:
+- Escrita, esquecimento e ENTREGA de leitura usam `BEGIN IMMEDIATE`: a trava de escrita do
+  SQLite (trava de arquivo, vale entre processos) ordena "valor entregue" e "esquecimento
+  confirmado". Quem lê fora desta API (outro programa abrindo o arquivo) não é controlado.
+- Só `entregar(chave, consumidor)` entrega o valor, durante a seção crítica. O retorno
+  informa o desfecho. O esquecimento posterior não revoga dados já recebidos.
+
+NÃO está ligado ao núcleo: sem captura pela conversa (F03), sem recuperação pelo modelo.
+Sem apagamento físico garantido em SSD, snapshots ou backups.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import privacidade
+from .privacidade import Classe, RegistroPrivacidade
+from .resultado import Desfecho, Resultado
+
+VERSAO_ESQUEMA = 3   # IDs de obrigações confirmadas nunca se repetem na vida deste banco
+NORMALIZACAO = "n1"
+NOME = "memoria"
+MAX_VALOR, MAX_CHAVE, MAX_ORIGEM = 500, 100, 2000
+ESPERA_LIMPEZA_MS = 200   # espera máxima por leitores no checkpoint do WAL
+ESPERA_TRAVA_MS = 10_000  # espera máxima pela seção crítica (escrita, esquecimento, entrega)
+TIPOS_DE_ORIGEM = ("pedido_explicito",)
+CANAIS = ("terminal", "web", "teste")
+_TURNO = re.compile(r"^[0-9a-f]{1,32}$")
+_IMPRESSAO = b"athena-impressao-chave-v1"
+
+_ESQUEMA = (
+    "CREATE TABLE IF NOT EXISTS meta(chave TEXT PRIMARY KEY, valor TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS origens(id INTEGER PRIMARY KEY, turno TEXT NOT NULL,"
+    " tipo TEXT NOT NULL, canal TEXT NOT NULL, texto_hmac BLOB NOT NULL, criado REAL NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS fatos(id INTEGER PRIMARY KEY, chave TEXT NOT NULL UNIQUE, valor TEXT NOT NULL,"
+    " digest BLOB NOT NULL, origem_id INTEGER NOT NULL REFERENCES origens(id), criado REAL NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS fatos_digest ON fatos(digest)",
+    "CREATE TABLE IF NOT EXISTS apelidos(apelido TEXT PRIMARY KEY,"
+    " fato_id INTEGER NOT NULL REFERENCES fatos(id) ON DELETE CASCADE)",
+    "CREATE TABLE IF NOT EXISTS exclusoes(digest BLOB PRIMARY KEY, normalizacao TEXT NOT NULL, criado REAL NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS eventos(id INTEGER PRIMARY KEY, tipo TEXT NOT NULL, quantidade INTEGER NOT NULL,"
+    " criado REAL NOT NULL)",
+    # Cada obrigação tem identidade própria: um checkpoint só quita as que já existiam quando começou.
+    "CREATE TABLE IF NOT EXISTS limpezas(id INTEGER PRIMARY KEY AUTOINCREMENT, criado REAL NOT NULL,"
+    " tentativas INTEGER NOT NULL DEFAULT 0)",
+)
+
+
+class ErroArmazem(RuntimeError):
+    """O armazém não pode abrir com segurança (chave ausente/truncada/divergente, esquema)."""
+
+
+def normalizar(valor: str) -> str:
+    return " ".join(valor.casefold().split())
+
+
+def _um(cursor: sqlite3.Cursor):
+    """Primeira linha, esgotando o cursor: um fetchone() pendurado segura um snapshot de leitura
+    e faz o próprio checkpoint do WAL falhar com busy."""
+    linhas = cursor.fetchall()
+    return linhas[0] if linhas else None
+
+
+def _fsync_dir(pasta: Path) -> None:
+    fd = os.open(pasta, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _impressao(chave: bytes) -> str:
+    return hmac.new(chave, _IMPRESSAO, hashlib.sha256).hexdigest()  # não revela a chave
+
+
+def _falha(exc: BaseException) -> Resultado:
+    return Resultado(NOME, Desfecho.FALHOU, {"erro": f"armazenamento ({type(exc).__name__})"}, "armazenamento")
+
+
+class Armazem:
+    def __init__(self, pasta: Path, registro: RegistroPrivacidade, *, queda: Callable[[str], None] | None = None):
+        self.pasta = Path(pasta)
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        self.registro = registro
+        self._queda = queda or (lambda _ponto: None)  # injeção de falhas nos testes; no-op em produção
+        self.db = self._conectar()
+        self._chave = self._inicializar()
+        self.aberto = True
+        self.ultima_recuperacao = self.recuperar()
+
+    # ── abertura ──
+    def _conectar(self, somente_leitura: bool = False) -> sqlite3.Connection:
+        modo = "ro" if somente_leitura else "rwc"
+        db = sqlite3.connect(f"file:{self.pasta / 'memoria.db'}?mode={modo}", uri=True, isolation_level=None,
+                             timeout=ESPERA_TRAVA_MS / 1000, check_same_thread=False)
+        db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
+        db.execute("PRAGMA foreign_keys=ON")
+        if not somente_leitura:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA secure_delete=ON")
+        return db
+
+    def _caminho_chave(self) -> Path:
+        return self.pasta / "chave.hmac"
+
+    def _criar_chave(self) -> bytes:
+        """Etapa recuperável 1: arquivo temporário + fsync + rename atômico + fsync do diretório."""
+        caminho, tmp = self._caminho_chave(), self.pasta / "chave.hmac.tmp"
+        chave = os.urandom(32)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, chave)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, caminho)
+        _fsync_dir(self.pasta)
+        return chave
+
+    def _inicializar(self) -> bytes:
+        """I4, em duas etapas recuperáveis sob a mesma trava `BEGIN IMMEDIATE` (que serializa os
+        processos): (1) o arquivo da chave é criado fora do SQLite; (2) a impressão é ancorada no
+        COMMIT. Queda entre as duas: banco ainda vazio e sem âncora, então a próxima abertura adota
+        (ou refaz, se truncado) o arquivo. Banco ancorado: chave ausente, truncada ou divergente
+        fecha o armazém — nunca regenera (perderia o efeito dos tombstones)."""
+        db = self.db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            for comando in _ESQUEMA:
+                db.execute(comando)
+            meta = dict(db.execute("SELECT chave, valor FROM meta").fetchall())
+            caminho = self._caminho_chave()
+            if "chave_impressao" not in meta:
+                if _um(db.execute("SELECT (SELECT COUNT(*) FROM fatos) + (SELECT COUNT(*) FROM exclusoes)"))[0]:
+                    raise ErroArmazem("banco com dados e sem impressão de chave: recusando abrir")
+                chave = caminho.read_bytes() if caminho.exists() else b""
+                if len(chave) != 32:
+                    chave = self._criar_chave()  # banco vazio e nada ancorado: seguro
+                self._queda("init:apos_chave")
+                db.executemany("INSERT INTO meta(chave, valor) VALUES (?, ?)", [
+                    ("esquema_versao", str(VERSAO_ESQUEMA)), ("normalizacao", NORMALIZACAO),
+                    ("chave_impressao", _impressao(chave)), ("criado", repr(time.time()))])
+                self._queda("init:antes_commit")
+            else:
+                if meta.get("esquema_versao") != str(VERSAO_ESQUEMA):
+                    raise ErroArmazem("versão de esquema desconhecida")
+                if not caminho.exists():
+                    raise ErroArmazem("chave HMAC ausente: tombstones não podem ser conferidos")
+                chave = caminho.read_bytes()
+                if len(chave) != 32:
+                    raise ErroArmazem("chave HMAC truncada")
+                if not hmac.compare_digest(_impressao(chave), meta["chave_impressao"]):
+                    raise ErroArmazem("chave HMAC divergente da impressão ancorada no banco")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        return chave
+
+    def _hmac(self, prefixo: str, texto: str) -> bytes:
+        return hmac.new(self._chave, f"{prefixo}:{texto}".encode(), hashlib.sha256).digest()
+
+    def _digest(self, valor: str) -> bytes:
+        return self._hmac(NORMALIZACAO, normalizar(valor))
+
+    def fechar(self) -> None:
+        if self.aberto:
+            self.aberto = False
+            self.db.close()
+
+    def _indisponivel(self) -> Resultado:
+        return Resultado(NOME, Desfecho.INDISPONIVEL, {"erro": "armazém fechado"}, "fechado")
+
+    # ── I7: a operação inteira num só contexto de proteção ──
+    def _classificar(self, campos_do_fato: tuple[str, ...], origem: str) -> tuple[str, str]:
+        """Devolve (veredito, origem_sanitizada). Todos os campos aprendem juntos no mesmo registro
+        (o segredo visto na origem é reconhecido no valor). Qualquer falha LEVANTA: nada é gravado."""
+        registro = self.registro
+        for campo in (*campos_do_fato, origem):
+            registro = registro.aprender(campo)
+        if any(privacidade.reconhecer(c, registro) for c in campos_do_fato):
+            return "dado_protegido", ""
+        if any(a.classe != Classe.PESSOAL for a in privacidade.reconhecer(origem, registro)):
+            return "dado_protegido", ""   # segredo/documento na origem: a operação inteira fica de fora
+        origem_limpa = privacidade.sanitizar(origem, registro)
+        if origem_limpa.startswith("[conteúdo omitido"):
+            raise privacidade.ErroPrivacidade("sanitização indisponível")
+        return "ok", origem_limpa
+
+    # ── escrita ──
+    def gravar(self, chave: str, valor: str, *, origem: str, turno: str, canal: str = "teste",
+               tipo: str = "pedido_explicito", apelidos: tuple[str, ...] = ()) -> Resultado:
+        """I1 + I7 + I8: classificação da operação inteira ANTES de abrir a transação; fato,
+        proveniência estruturada, apelidos e evento num COMMIT; CONFIRMADO só depois dele.
+        O texto de origem não é guardado: só o HMAC do texto sanitizado (referência verificável)."""
+        if not self.aberto:
+            return self._indisponivel()
+        campos = (chave, valor, origem, turno, *apelidos)
+        if not all(isinstance(c, str) and c.strip() for c in campos) or not _TURNO.match(turno) \
+                or canal not in CANAIS or tipo not in TIPOS_DE_ORIGEM \
+                or len(valor) > MAX_VALOR or len(chave) > MAX_CHAVE or len(origem) > MAX_ORIGEM:
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
+        try:
+            veredito, origem_limpa = self._classificar((chave, valor, *apelidos), origem)
+        except Exception:  # noqa: BLE001 — sem classificação de TODOS os campos, nada é gravado
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "proteção indisponível"}, "classificacao_falhou")
+        if veredito != "ok":
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "dado protegido não é gravado"}, veredito)
+        nomes = [normalizar(chave), *(normalizar(a) for a in apelidos)]
+        if len(set(nomes)) != len(nomes):
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "apelido repetido"}, "campos_invalidos")
+        d = self._digest(valor)
+        db = self.db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if _um(db.execute("SELECT 1 FROM exclusoes WHERE digest=?", (d,))):
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.RECUSADO, {"erro": "valor esquecido não é regravado"},
+                                     "valor_esquecido")
+                ocupados = _um(db.execute(
+                    f"SELECT COUNT(*) FROM (SELECT chave AS n FROM fatos UNION ALL SELECT apelido FROM apelidos)"
+                    f" WHERE n IN ({','.join('?' * len(nomes))})", nomes))[0]
+                if ocupados:
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.RECUSADO, {"erro": "chave já existe"}, "chave_existente")
+                oid = db.execute("INSERT INTO origens(turno, tipo, canal, texto_hmac, criado) VALUES (?,?,?,?,?)",
+                                 (turno, tipo, canal, self._hmac("origem-v1", origem_limpa), time.time())).lastrowid
+                self._queda("gravar:apos_origem")
+                fid = db.execute("INSERT INTO fatos(chave, valor, digest, origem_id, criado) VALUES (?,?,?,?,?)",
+                                 (nomes[0], valor, d, oid, time.time())).lastrowid
+                db.executemany("INSERT INTO apelidos(apelido, fato_id) VALUES (?,?)", [(a, fid) for a in nomes[1:]])
+                db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('gravado', 1, ?)", (time.time(),))
+                self._queda("gravar:antes_commit")
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        self._queda("gravar:apos_commit")
+        return Resultado(NOME, Desfecho.CONFIRMADO, {"fato": fid, "origem": oid}, evidencias=frozenset({"gravacao"}))
+
+    def _buscar(self, chave: str):
+        n = normalizar(chave)
+        return _um(self.db.execute(
+            "SELECT f.id, f.valor, f.digest, f.origem_id FROM fatos f WHERE f.chave=? UNION ALL "
+            "SELECT f.id, f.valor, f.digest, f.origem_id FROM apelidos a JOIN fatos f ON f.id=a.fato_id "
+            "WHERE a.apelido=? LIMIT 1", (n, n)))
+
+    # ── I5: leitura e entrega ordenadas com o esquecimento ──
+    def entregar(self, chave: str, consumidor: Callable[[str], None]) -> Resultado:
+        """Lê e entrega DENTRO da seção crítica (`BEGIN IMMEDIATE`, trava entre processos). Ordem
+        garantida: ou o esquecimento confirmou antes e nada é entregue, ou o consumidor recebe o
+        valor e o esquecimento só confirma depois que ele retornar. O consumidor faz apenas uma
+        entrega local e breve. Geração do modelo e operações externas ficam fora da transação.
+        Se o consumidor lançar uma exceção, o resultado é FALHOU. Uma cópia já recebida por ele
+        não pode ser revogada, mesmo após falha ou esquecimento."""
+        if not self.aberto:
+            return self._indisponivel()
+        if not isinstance(chave, str):
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "chave inválida"}, "campos_invalidos")
+        db = self.db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                linha = self._buscar(chave)
+                self._queda("entregar:dentro")
+                if linha:
+                    consumidor(linha[1])
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        except Exception:  # noqa: BLE001 — o consumidor falhou: não há entrega confirmada
+            return Resultado(NOME, Desfecho.FALHOU, {"erro": "consumidor falhou"}, "consumidor")
+        # Ausência verificada (≠ indisponível ≠ falhou): R59.
+        return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": bool(linha)},
+                         evidencias=frozenset({"leitura_memoria"}))
+
+    # ── I3: esquecimento por referência ──
+    def esquecer(self, chave: str) -> Resultado:
+        """Tombstone + remoção de TODOS os fatos de mesmo HMAC de valor (equivalentes e duplicatas
+        sob outras chaves), apelidos em cascata e as origens que só eles referenciam, numa
+        transação. Nada é decidido por coincidência de texto: fato independente e sua origem ficam
+        intactos. A obrigação de limpeza física nasce na mesma transação, com identidade própria."""
+        if not self.aberto:
+            return self._indisponivel()
+        db = self.db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                linha = self._buscar(chave) if isinstance(chave, str) else None
+                if not linha:
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": False, "esquecidos": 0})
+                d = linha[2]
+                db.execute("INSERT OR IGNORE INTO exclusoes(digest, normalizacao, criado) VALUES (?,?,?)",
+                           (d, NORMALIZACAO, time.time()))  # criado ou preservado; nunca apagado
+                self._queda("esquecer:apos_tombstone")
+                alvos = db.execute("SELECT id, origem_id FROM fatos WHERE digest=?", (d,)).fetchall()
+                db.executemany("DELETE FROM fatos WHERE id=?", [(i,) for i, _ in alvos])  # apelidos em cascata
+                db.executemany("DELETE FROM origens WHERE id=? AND NOT EXISTS (SELECT 1 FROM fatos WHERE origem_id=?)",
+                               [(o, o) for o in {o for _, o in alvos}])
+                db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('esquecido', ?, ?)",
+                           (len(alvos), time.time()))
+                obrigacao = db.execute("INSERT INTO limpezas(criado) VALUES (?)", (time.time(),)).lastrowid
+                self._queda("esquecer:antes_commit")
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        self._queda("esquecer:apos_commit")
+        self._limpar_wal()
+        return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": True, "esquecidos": len(alvos),
+                                                     "exclusao": "confirmada",
+                                                     "limpeza_fisica": self._estado_limpeza(obrigacao)},
+                         evidencias=frozenset({"esquecimento"}))
+
+    # ── I6/I8: limpeza física com obrigações identificadas ──
+    def _estado_limpeza(self, obrigacao: int | None = None) -> str:
+        """Estado VERDADEIRO lido do banco: a obrigação (ou todas) ainda existe → pendente."""
+        try:
+            if obrigacao is None:
+                resta = _um(self.db.execute("SELECT COUNT(*) FROM limpezas"))[0]
+            else:
+                resta = _um(self.db.execute("SELECT COUNT(*) FROM limpezas WHERE id=?", (obrigacao,)))[0]
+        except sqlite3.Error:
+            return "desconhecida"
+        return "pendente" if resta else "concluida"
+
+    def _limpar_wal(self) -> None:
+        """Só quita as obrigações que já existiam (comitadas) quando o checkpoint começou, e só se
+        ele foi completo (busy=0 e todo o log copiado). Obrigação criada durante a limpeza fica.
+        Ocupado, erro ou queda: nada é quitado."""
+        try:
+            cobertas = [i for (i,) in self.db.execute("SELECT id FROM limpezas").fetchall()]
+            if not cobertas:
+                return
+            self._queda("limpeza:antes_checkpoint")
+            self.db.execute(f"PRAGMA busy_timeout={ESPERA_LIMPEZA_MS}")
+            try:
+                ocupado, log, copiados = _um(self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)"))
+            finally:
+                self.db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
+            if ocupado != 0 or log != copiados:
+                self.db.executemany("UPDATE limpezas SET tentativas = tentativas + 1 WHERE id=?",
+                                    [(i,) for i in cobertas])
+                return
+            self._queda("limpeza:apos_checkpoint")
+            self.db.executemany("DELETE FROM limpezas WHERE id=?", [(i,) for i in cobertas])
+            self.db.execute(f"PRAGMA busy_timeout={ESPERA_LIMPEZA_MS}")
+            try:
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()  # tira do WAL a própria quitação
+            finally:
+                self.db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
+        except sqlite3.Error:
+            return  # obrigações continuam no banco: estado reportado = pendente
+
+    def recuperar(self) -> dict:
+        """Ao abrir: integridade e retomada das obrigações de limpeza. A parte lógica não precisa
+        de retomada: cada operação é uma transação (ou valeu inteira, ou nada valeu)."""
+        integridade = _um(self.db.execute("PRAGMA quick_check"))[0]
+        self._limpar_wal()
+        return {"integridade": integridade, "limpeza_fisica": self._estado_limpeza()}
+
+    def retomar_limpeza(self) -> str:
+        if not self.aberto:
+            return "indisponivel"
+        self._limpar_wal()
+        return self._estado_limpeza()
+
+    # ── conferência somente leitura ──
+    def verificar(self) -> dict:
+        """Conferência sem escrita (conexão `mode=ro`). Obrigação de limpeza é estado, não erro."""
+        con = self._conectar(somente_leitura=True)
+        problemas: list[str] = []
+        try:
+            meta = dict(con.execute("SELECT chave, valor FROM meta").fetchall())
+            if meta.get("esquema_versao") != str(VERSAO_ESQUEMA):
+                problemas.append("versao_de_esquema")
+            if meta.get("chave_impressao") != _impressao(self._chave):
+                problemas.append("chave_divergente")
+            if _um(con.execute("PRAGMA quick_check"))[0] != "ok":
+                problemas.append("integridade")
+            if con.execute("PRAGMA foreign_key_check").fetchall():
+                problemas.append("referencia_quebrada")
+            if _um(con.execute("SELECT COUNT(*) FROM origens o WHERE NOT EXISTS "
+                               "(SELECT 1 FROM fatos f WHERE f.origem_id=o.id)"))[0]:
+                problemas.append("origem_sem_fato")
+            exclusoes = {d for (d,) in con.execute("SELECT digest FROM exclusoes")}
+            for valor, d in con.execute("SELECT valor, digest FROM fatos").fetchall():
+                if d != self._digest(valor):
+                    problemas.append("digest_inconsistente")
+                if d in exclusoes:
+                    problemas.append("fato_ativo_com_tombstone")
+            pend = _um(con.execute("SELECT COUNT(*) FROM limpezas"))[0]
+        finally:
+            con.close()
+        return {"problemas": sorted(set(problemas)), "pendencias": pend}
