@@ -78,6 +78,31 @@ def detectar_sinais(texto: str) -> set[str]:
     return {nome for nome, rx in SINAIS.items() if rx.search(t) or rx.search(texto.lower())}
 
 
+# ── Context Appraiser (F02 v0.3, laboratório) ──────────────────────
+# Lê a SITUAÇÃO, não o estado psicológico dele: gravidade do assunto, foco em tarefa e pedido
+# explícito de menos humor. Sinal ambíguo cai em neutro (proposta v0.3 §5).
+_GRAVE = _P(r"\b(internad[oa]|hospital|uti|faleceu|morreu|falecimento|velorio|acidente|cancer|diagnostico|"
+            r"demitid[oa]|assaltad[oa]|ataque de panico|crise de ansiedade|depressao)\b")
+_FOCO = _P(r"\b(erro|bug|linha \d+|codigo|compila\w*|exception|traceback|deploy|prova|trabalho pra|entrega)\b")
+_SEM_HUMOR_FORTE = _P(r"\b(para (com|de) (as |essas? )?(piadas?|brincadeiras?|gracinhas?)|"
+                      r"nao (to|estou) (bem|no clima) pra (isso|piada|brincadeira)|nao tem graca|nao achei graca)\b")
+_SEM_HUMOR_LEVE = _P(r"\b(sem (piadas?|brincadeiras?)|menos (piadas?|brincadeiras?)|hoje nao( quero)? (piadas?|brincadeiras?)|"
+                     r"fala serio|serio agora|falando serio)\b")
+# Pedido de explicação: o único caso em que resposta longa é a esperada (critério EXT).
+_EXPLICACAO = _P(r"\b(explica\w*|me ensina|como funciona|por que|qual a diferenca|o que (e|eh|significa)|"
+                 r"como (eu )?(faco|resolvo|corrijo)|o que eu faco|vale a pena)\b")
+DURACAO_SEM_HUMOR_S = 30 * 60
+DURACAO_GRAVIDADE_S = 20 * 60
+
+
+def avaliar_contexto(texto: str) -> dict:
+    """{'gravidade', 'foco', 'explicacao': bool, 'sem_humor': None|'leve'|'forte'}."""
+    t = _normalizar(texto)
+    sem = "forte" if _SEM_HUMOR_FORTE.search(t) else ("leve" if _SEM_HUMOR_LEVE.search(t) else None)
+    return {"gravidade": bool(_GRAVE.search(t)), "foco": bool(_FOCO.search(t)),
+            "explicacao": bool(_EXPLICACAO.search(t)), "sem_humor": sem}
+
+
 def energia_circadiana(hora: float) -> float:
     """0..1. Pico de manhã (~10h30) e à noite (~21h), vale de madrugada (~4h)."""
 
@@ -111,6 +136,13 @@ class MotorEmocional:
         self.estado = self._carregar()
         self._ultima_msg = ""
         self._ultima_msg_triste = False
+        # F02 v0.3 (Social Calibration): janelas transitórias só em RAM — não entram no estado.json
+        # nem viram proibição permanente de humor.
+        self._foco = False
+        self._explicacao = False
+        self._sem_humor_ate = 0.0
+        self._gravidade_ate = 0.0
+        self._reparo_pendente = False
 
     # ── persistência ────────────────────────────────────────────
     def _carregar(self) -> Estado:
@@ -250,6 +282,71 @@ class MotorEmocional:
         if e.vinculo > 0.75:
             linhas.append("Vocês já têm bastante intimidade.")
         return " ".join(linhas)
+
+    # ── F02 v0.3: calibração e diretiva compacta (laboratório) ─────────
+    def calibrar(self, avaliacao: dict, agora: datetime) -> None:
+        """Contexto prevalece sobre a inércia do humor (P22): assunto grave ou pedido de menos
+        humor fecham o humor NA HORA, por uma janela; depois ele volta sozinho (P33)."""
+        e, ts = self.estado, agora.timestamp()
+        if avaliacao.get("gravidade"):
+            self._gravidade_ate = ts + DURACAO_GRAVIDADE_S
+        if avaliacao.get("sem_humor"):
+            self._sem_humor_ate = ts + DURACAO_SEM_HUMOR_S
+            if avaliacao["sem_humor"] == "forte":
+                self._reparo_pendente = True
+                e.humor = _clamp(e.humor - 0.1, -1.0, 1.0)
+        self._foco = bool(avaliacao.get("foco"))
+        self._explicacao = bool(avaliacao.get("explicacao"))
+
+    def _humor_v03(self, agora: datetime) -> str:
+        ts = agora.timestamp()
+        if ts < self._gravidade_ate or ts < self._sem_humor_ate:
+            return "nenhum"
+        return self.nivel_de_humor(agora)
+
+    def diretiva(self, agora: datetime, nome_usuario: str = "o Gegê") -> str:
+        """Expressive Spectrum: uma linha de estado + diretivas curtas para ESTE turno.
+        O modelo escolhe as palavras; nada aqui é frase pronta."""
+        e, energia, ts = self.estado, self.energia(agora), agora.timestamp()
+        # O motivo vai junto: PX20 aprovado — ela explica o próprio estado quando perguntada.
+        baixa = "energia baixa (madrugada)" if agora.hour < 6 else "energia baixa (horário puxado)"
+        estado = [(baixa if energia < 0.35 else "energia normal" if energia < 0.6 else "energia alta"),
+                  ("humor ótimo" if e.humor > 0.55 else "bom humor" if e.humor > 0.1
+                   else "humor neutro" if e.humor > -0.25 else "chateada com o tratamento")]
+        if e.paciencia < 0.4:
+            estado.append("paciência curta")
+        if e.curiosidade > 0.7:
+            estado.append("curiosa")
+        estado.append("familiaridade alta" if e.vinculo > 0.75 else "familiaridade média")
+        humor = self._humor_v03(agora)
+        if ts < self._gravidade_ate:
+            postura = (f"{nome_usuario} trouxe algo sério: reaja ao que ele contou numa frase curta e sincera, "
+                       "com as suas palavras; depois, se couber, uma pergunta concreta sobre a situação, e pare aí")
+        elif e.clima_usuario in ("triste", "estressado"):
+            postura = f"{nome_usuario} parece {e.clima_usuario}: acolha curto e siga o que ele pediu"
+        elif getattr(self, "_foco", False):
+            postura = "tarefa em foco: direto ao ponto, sem desviar"
+        elif e.clima_usuario == "rispido_com_voce":
+            postura = "ele foi ríspido: pode mostrar de leve que não curtiu, sem drama, e siga ajudando"
+        else:
+            postura = "conversa livre: reaja na proporção; pergunta só se fizer falta"
+        humor_txt = {"nenhum": "nenhum agora", "discreto": "discreto, só se surgir sozinho",
+                     "liberado": "liberado, no máximo uma tirada nova (sem bordão)"}[humor]
+        partes = [f"Estado: {', '.join(estado)}.", f"Postura: {postura}.", f"Humor: {humor_txt}."]
+        if self._reparo_pendente:
+            partes.append("Reparo: reconheça o pedido dele em poucas palavras e volte ao assunto dele, "
+                          "sem convidar a desabafar.")
+            self._reparo_pendente = False  # uma vez só; depois o tom ajustado basta
+        if ts < self._gravidade_ate:
+            extensao = "curta"
+        elif self._explicacao:
+            extensao = "explique o necessário, completo e sem rodeio"
+        elif energia < 0.35:
+            extensao = "curta"
+        else:
+            extensao = "uma ou duas frases, com algo que acrescente"
+        partes.append(f"Extensão: {extensao}.")
+        return " ".join(partes)
 
     def resumo(self, agora: datetime | None = None) -> dict:
         agora = agora or datetime.now()

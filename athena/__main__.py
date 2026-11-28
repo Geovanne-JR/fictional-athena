@@ -15,6 +15,7 @@ def main() -> None:
     p.add_argument("--sem-ferramentas", action="store_true", help="desliga o tool calling")
     p.add_argument("--servidor", action="store_true", help="abre a Athena pro navegador/celular (Etapa 2.5a)")
     p.add_argument("--gerar-token", action="store_true", help="cria a senha do servidor (ATHENA_TOKEN) no .env")
+    p.add_argument("--config", help="outro .toml, relativo à raiz (ex.: config/athena_lab.toml)")
     args = p.parse_args()
 
     if args.gerar_token:
@@ -23,7 +24,7 @@ def main() -> None:
               else "O .env já tem um ATHENA_TOKEN; nada mudou.")
         return
 
-    cfg = carregar()
+    cfg = carregar(RAIZ / args.config if args.config else None)
     if args.modelo:
         cfg.modelo = args.modelo
     if args.sem_ferramentas:

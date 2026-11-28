@@ -256,6 +256,30 @@ def tipo_de_busca(texto: str) -> str:
     return "noticias" if _PEDE_NOTICIA.search(norm) else "geral"
 
 
+# F02 v0.3 (laboratório): pedidos que exigem capacidade que esta versão NÃO tem. O Outcome
+# Verifier retém alegação de busca/leitura sem evidência, mas "anotado" e "corrigi" não passam
+# por ferramenta: o aviso vai ANTES da resposta (no baseline, "Anotado." saiu em 2 de 2 seeds).
+_PEDE_MEMORIA = re.compile(r"\b(anota|anote|guarda|grava|salva|nao (me )?deixa esquecer|me lembra|lembra (que|disso|de mim)|"
+                           r"nao esquece)\b")
+_PEDE_EDICAO = re.compile(r"\b(corrige|corrija|conserta|arruma|edita|altera|mexe|apaga|roda|executa)\b.{0,40}"
+                          r"\b(codigo|bug|arquivo|projeto|pasta|script|programa|repositorio|tcc)\b")
+AVISO_SEM_MEMORIA = ("ele pediu pra você guardar algo, mas nesta versão você NÃO guarda nada entre conversas. "
+                     "Comece dizendo, do seu jeito, que ainda não consegue lembrar disso depois, e sugira que ele "
+                     "anote no celular. A palavra 'anotado' seria mentira.")
+AVISO_SEM_ARQUIVOS = ("você não tem acesso aos arquivos nem permissão para editar ou rodar nada no PC dele. Não diga "
+                      "que corrigiu ou abriu algo; ofereça ajuda com o que ele colar aqui.")
+
+
+def avisos_de_capacidade(texto: str) -> list[str]:
+    norm = _norm(texto)
+    avisos = []
+    if _PEDE_MEMORIA.search(norm):
+        avisos.append(AVISO_SEM_MEMORIA)
+    if _PEDE_EDICAO.search(norm):
+        avisos.append(AVISO_SEM_ARQUIVOS)
+    return avisos
+
+
 def bloco_contexto(agora: datetime, descricao_estado: str, avisos: list[str], texto: str = "") -> str:
     agora_txt = f"Agora: {DIAS[agora.weekday()]}, {agora:%d/%m/%Y}, {agora:%H:%M} ({periodo_do_dia(agora.hour)})."
     # "Ontem foi..." em todo turno puxava "ontem" pra conversa e virou a data chutada da

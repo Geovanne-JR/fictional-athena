@@ -17,10 +17,10 @@ from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
 from .config import CHAVES_DA_ATHENA, Config
-from .estado import MotorEmocional, eh_despedida
+from .estado import MotorEmocional, avaliar_contexto, eh_despedida
 from .memoria import Diario, MemoriaCurta
 from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
-from .prompt import (analisar_repeticao, bloco_contexto, dado_volatil, montar_system, pede_atualidade,
+from .prompt import (analisar_repeticao, avisos_de_capacidade, bloco_contexto, dado_volatil, montar_system, pede_atualidade,
                      pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
 
 MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
@@ -207,7 +207,13 @@ class Athena:
                     avisos.append(AVISO_SEGUIMENTO)
                 if dado_volatil(texto) or dado_volatil(consulta):
                     avisos.append(AVISO_VOLATIL)
-        contexto = bloco_contexto(agora, self.motor.descrever(agora, "o " + self.cfg.nome_usuario), avisos, texto)
+        if self.cfg.personalidade == "v03":  # F02 (laboratório): Appraiser → calibração → diretiva compacta
+            avisos += avisos_de_capacidade(texto)
+            self.motor.calibrar(avaliar_contexto(texto), agora)
+            descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario)
+        else:
+            descricao = self.motor.descrever(agora, "o " + self.cfg.nome_usuario)
+        contexto = bloco_contexto(agora, descricao, avisos, texto)
 
         # No histórico fica a mensagem crua; o [contexto] só vai na mensagem atual.
         turno: list[dict] = [{"role": "user", "content": texto}, *busca_feita]
