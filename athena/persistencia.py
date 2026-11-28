@@ -75,12 +75,35 @@ def _um(cursor: sqlite3.Cursor):
     return linhas[0] if linhas else None
 
 
+_O_BINARIO = getattr(os, "O_BINARY", 0)  # Windows: sem ele, os.write traduz \n em \r\n e corrompe a chave
+
+
 def _fsync_dir(pasta: Path) -> None:
     fd = os.open(pasta, os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _substituir_duravel(tmp: Path, destino: Path) -> None:
+    """Publica o temporário (já sincronizado) no destino. POSIX: `os.replace` (rename atômico) +
+    fsync do diretório. Windows: não há fsync de diretório (`os.open` numa pasta dá PermissionError);
+    usa `MoveFileExW` com MOVEFILE_WRITE_THROUGH, que pela documentação "não retorna até o arquivo
+    ser movido no disco". A Microsoft não documenta atomicidade nem equivalência exata com o fsync
+    do diretório sob perda de energia: essa é a fronteira residual no Windows (F-ADR-002).
+    Qualquer falha levanta OSError; nunca é ignorada."""
+    if os.name != "nt":
+        os.replace(tmp, destino)
+        _fsync_dir(destino.parent)
+        return
+    import ctypes
+    from ctypes import wintypes
+    mover = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+    mover.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD)
+    mover.restype = wintypes.BOOL
+    if not mover(str(tmp), str(destino), 0x1 | 0x8):  # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def _impressao(chave: bytes) -> str:
@@ -119,17 +142,17 @@ class Armazem:
         return self.pasta / "chave.hmac"
 
     def _criar_chave(self) -> bytes:
-        """Etapa recuperável 1: arquivo temporário + fsync + rename atômico + fsync do diretório."""
+        """Etapa recuperável 1: arquivo temporário + fsync + rename atômico e durável."""
         caminho, tmp = self._caminho_chave(), self.pasta / "chave.hmac.tmp"
         chave = os.urandom(32)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_BINARIO, 0o600)
         try:
-            os.write(fd, chave)
+            if os.write(fd, chave) != len(chave):
+                raise OSError("escrita parcial da chave HMAC")
             os.fsync(fd)
         finally:
             os.close(fd)
-        os.replace(tmp, caminho)
-        _fsync_dir(self.pasta)
+        _substituir_duravel(tmp, caminho)
         return chave
 
     def _inicializar(self) -> bytes:
