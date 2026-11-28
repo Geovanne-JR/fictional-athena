@@ -1,0 +1,621 @@
+
+[INÍCIO 07-entrega.txt]
+
+--- athena/resultado.py L1–152 ---
+"""
+Resultado tipado de operação e verificação de desfecho (F01.1, mínimo).
+
+Self-Awareness operacional aqui é só isto: o que o EXECUTOR confirmou, com
+estados distintos. Não é consciência, não é um segundo modelo.
+
+- NAO_TENTADO: nem chegou a ser tentado (ferramentas desligadas, limite...).
+- RECUSADO: a política barrou antes do efeito.
+- INDISPONIVEL: a capacidade não existe ou está desligada.
+- FALHOU: tentou e não deu (erro, vazio).
+- PENDENTE: começou e não terminou (reservado; nenhuma ferramenta atual é assíncrona).
+- CONFIRMADO: o executor devolveu resultado.
+
+`verificar_afirmacoes` compara o que a resposta AFIRMA ter feito
+("pesquisei", "li a página", "conferi o PC") com o que foi confirmado, por
+operação (busca não comprova leitura). `RetencaoDaRodada` aplica isso ANTES de
+exibir: retém a rodada inteira, sanitiza, verifica e só então entrega.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Callable, Iterable
+
+from . import lexico
+
+
+class Desfecho(StrEnum):
+    NAO_TENTADO = "nao_tentado"
+    RECUSADO = "recusado"
+    INDISPONIVEL = "indisponivel"
+    FALHOU = "falhou"
+    PENDENTE = "pendente"
+    CONFIRMADO = "confirmado"
+
+
+OBS_DESFECHO = {
+    Desfecho.NAO_TENTADO: "a operação não foi tentada: não diga que fez",
+    Desfecho.RECUSADO: ("a operação foi recusada pela política (proteção de dados ou destino não permitido) e NÃO "
+                        "foi executada: não diga que fez; explique o motivo sem repetir o dado"),
+    Desfecho.INDISPONIVEL: "essa ferramenta não está disponível agora e não foi usada: não diga que usou",
+    Desfecho.FALHOU: "a operação falhou: não diga que deu certo e não invente o resultado",
+    Desfecho.PENDENTE: "a operação ainda não terminou: não diga que concluiu",
+}
+
+# Que evidência cada categoria de afirmação exige (as evidências vêm de ferramentas.interpretar).
+# "li a página" exige leitura de fato; busca com só título e trecho não basta.
+EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}, "pc": {"pc"}}
+DESCRICAO_CATEGORIA = {"busca": "pesquisa", "leitura": "leitura de página", "web": "pesquisa na internet",
+                       "pc": "leitura do PC", "qualquer": "verificação"}
+
+
+@dataclass(frozen=True)
+class Resultado:
+    ferramenta: str
+    desfecho: Desfecho
+    dados: dict = field(default_factory=dict, repr=False)
+    motivo: str = ""   # rótulo estável, nunca valor
+    evidencias: frozenset[str] = frozenset()  # o que este resultado confirmado comprova
+    efeitos: tuple[dict, ...] = ()            # efeitos externos admitidos (diário da operação)
+    reaproveitado: bool = False               # veio do cache do turno: nenhum efeito externo novo
+
+    @property
+    def confirmado(self) -> bool:
+        return self.desfecho == Desfecho.CONFIRMADO
+
+    def para_modelo(self) -> str:
+        corpo = {"desfecho": self.desfecho.value, **self.dados}
+        if not self.confirmado:
+            corpo.setdefault("obs", OBS_DESFECHO[self.desfecho])
+        return json.dumps(corpo, ensure_ascii=False, default=str)
+
+    def evento(self) -> dict:
+        """Só metadados seguros (para interface e log)."""
+        evento = {"nome": self.ferramenta, "desfecho": self.desfecho.value, "motivo": self.motivo}
+        if self.reaproveitado:
+            evento.update(reaproveitado=True, efeitos={}, requisicoes_feitas=0)
+            return evento
+        if self.efeitos:  # o que de fato saiu, contado na admissão (sem destino nem argumento)
+            evento["efeitos"] = {t: sum(1 for e in self.efeitos if e["tipo"] == t)
+                                 for t in sorted({e["tipo"] for e in self.efeitos})}
+            evento["requisicoes_feitas"] = sum(1 for e in self.efeitos if e["tipo"] == "http")
+        return evento
+
+
+def verificar_afirmacoes(resposta: str, resultados: Iterable[Resultado]) -> tuple[str, ...]:
+    """Categorias ('web', 'pc', 'qualquer') que a resposta afirma sem confirmação.
+    Sem vocabulário disponível, não há como verificar: devolve vazio (não inventa)."""
+    # Recurso versionado ou, se ele falhar, o piso mínimo de verificação: a conferência não some.
+    analise = lexico.analisar(resposta or "", lexico.recursos_de_verificacao())
+    if not analise.disponivel or not analise.completa:
+        raise ValueError("verificação indisponível")  # quem entrega cai na mensagem segura
+    confirmados = [r for r in resultados if r.confirmado]
+    provas = set().union(*(r.evidencias for r in confirmados)) if confirmados else set()
+    faltando = set()
+    for e in analise.de(lexico.TipoEvidencia.AFIRMACAO_EXECUCAO):
+        if e.categoria == "qualquer":
+            if not confirmados:
+                faltando.add(e.categoria)
+        elif not (EXIGE.get(e.categoria, {e.categoria}) & provas):
+            faltando.add(e.categoria)
+    return tuple(sorted(faltando))
+
+
+_FIM_DE_FRASE = re.compile(r"(?<=[.!?…])[\"')\]]*\s+|\n")
+MENSAGEM_SEGURA = "[Não consegui conferir esta parte da resposta com segurança, então ela não foi exibida.]"
+
+
+class RetencaoDaRodada:
+    """Fronteira de exibição (F01.1 r3, conservadora): nada do texto do modelo sai durante a
+    rodada. No fim dela: (1) junta o texto inteiro; (2) sanitiza o conjunto com o registro de
+    proteção (segredo entre frases, CPF partido em pedaços, senha composta); (3) confere as
+    alegações operacionais frase a frase contra os resultados reais ATÉ ESTE PONTO; (4) entrega
+    só o aprovado. Falha em (2) ou (3) entrega MENSAGEM_SEGURA, nunca o texto cru. Se a rodada
+    for interrompida, nada do que foi retido é entregue. Custo aceito: a primeira palavra só
+    aparece quando a rodada termina (sem streaming incremental nesta fase)."""
+
+    def __init__(self, resultados: list[Resultado], sanitizar: Callable[[str], str]):
+        self._resultados, self._sanitizar = resultados, sanitizar
+        self._partes: list[str] = []
+        self.retidas: list[str] = []   # categorias retidas (nunca o texto)
+        self.falhou = False
+        self.exibido = ""
+
+    def receber(self, pedaco: str) -> None:
+        self._partes.append(pedaco if isinstance(pedaco, str) else "")
+
+    def liberar(self) -> str:
+        texto, self._partes = "".join(self._partes), []
+        if not texto:
+            return ""
+        try:
+            limpo = self._sanitizar(texto)
+            inicio, aprovadas = 0, []
+            for m in [*_FIM_DE_FRASE.finditer(limpo), None]:
+                fim = m.end() if m else len(limpo)
+                frase = limpo[inicio:fim]
+                inicio = fim
+                if not frase:
+                    continue
+                if faltando := verificar_afirmacoes(frase, self._resultados):
+                    self.retidas.extend(faltando)
+                else:
+                    aprovadas.append(frase)
+            saida = "".join(aprovadas)
+        except Exception:  # noqa: BLE001 — sanitização ou verificação falhou: só a mensagem segura
+            self.falhou = True
+            saida = MENSAGEM_SEGURA
+        self.exibido = saida
+        return saida
+
+
+--- athena/nucleo.py L1–301 ---
+"""
+Núcleo da Athena: junta cérebro, estado emocional, memória e ferramentas.
+
+A interface (terminal hoje; voz e HUD depois) só consome os Eventos que
+`responder()` emite. Nada de print aqui dentro — é isso que permite plugar
+voz e HUD na Etapa 4/5 sem mexer no núcleo.
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+from datetime import datetime
+from typing import Iterator
+
+from . import ferramentas as fer
+from . import privacidade
+from .cerebro import Cerebro, Evento
+from .config import CHAVES_DA_ATHENA, Config
+from .estado import MotorEmocional, eh_despedida
+from .memoria import Diario, MemoriaCurta
+from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
+from .prompt import (analisar_repeticao, bloco_contexto, dado_volatil, montar_system, pede_atualidade,
+                     pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
+
+MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
+TURNOS_DA_ANCORA = 2  # "Quando?" só reaproveita o assunto de uma busca de até 2 turnos atrás
+
+AVISO_BUSCA = (
+    "já foi feita uma busca na web com a pergunta dele (resultados abaixo). Responda só com o que "
+    "os resultados dizem. 'publicada' é quando a notícia saiu; a data do fato está no texto, contada "
+    "a partir da publicação. Nunca repita o 'ontem'/'hoje' escrito na notícia. "
+    "'Último' é o mais recente até hoje. "
+    "Resultado sem data pode ser página antiga: se usar um, diga de quando é a informação. "
+    "Se os resultados não trazem o dado que ele pediu (uma data, um valor), diga que não achou isso; "
+    "não deduza nem chute."
+)
+# Decisão 008: o aviso acima era montado ANTES da busca e afirmava que havia resultados
+# mesmo quando ela falhava. Agora o aviso depende do que a busca devolveu.
+AVISO_BUSCA_FALHOU = (
+    "a primeira busca na web não trouxe resultado. Se você buscar de novo e achar, use só o que achar; "
+    "se não, diga que não conseguiu achar. Não invente valores, datas nem fatos, e não diga que viu ou "
+    "conferiu nada que não veio."
+)
+# F01.1: desfecho tipado. Recusa da política não é "não achei" nem "achei".
+AVISO_BUSCA_RECUSADA = (
+    "a busca automática NÃO foi feita: a proteção de dados barrou (a pergunta só tinha dado protegido, ou a "
+    "proteção não pôde ser verificada agora). Não diga que pesquisou; responda com o que sabe, deixando claro "
+    "que não conferiu, ou explique que não pode mandar esse dado pra internet."
+)
+AVISO_SEM_INTERNET = (
+    "a internet está desligada nesta sessão: você não consegue pesquisar agora. Não diga que pesquisou nem "
+    "invente valores atuais; se o dado muda, diga que não tem como conferir."
+)
+AVISO_SEGUIMENTO = "ele está perguntando sobre o mesmo assunto da busca anterior."
+AVISO_VOLATIL = (
+    "é um dado que muda (cotação, placar): diga de onde é (o site) e de quando é o valor (horário ou data "
+    "que a fonte informa; se ela não informar, diga isso) e, em cotação, a modalidade (comercial, turismo) "
+    "só se a fonte disser."
+)
+
+
+class Athena:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.cerebro = Cerebro(cfg)
+        self.motor = MotorEmocional(cfg.pasta_dados / "estado.json")
+        self.memoria = MemoriaCurta(cfg.orcamento_historico)
+        # Diário v1 (P-5, D8): legado, desligado por padrão até existir persistência segura (F01.2).
+        self.diario = Diario(cfg.pasta_dados / "conversas") if cfg.diario_v1 else None
+        self.system = {"role": "system", "content": montar_system(cfg)}
+        self.perfil = cfg.arquivo_perfil.read_text(encoding="utf-8")
+        self.pensar = cfg.pensar
+        self.ferramentas = fer.esquemas() if cfg.ferramentas_ativas else None
+        # Privacidade das buscas (decisão 008): o perfil não vai mais pra quem escreve a
+        # consulta; só a cidade, e só em pergunta que depende de lugar. E o buscador
+        # nunca recebe nome, apelidos ou endereço dele.
+        cidade = re.search(r"^\s*[-*]?\s*cidade\s*:\s*(.+)$", self.perfil, re.I | re.M)
+        self.cidade = cidade.group(1).strip(" .;") if cidade else ""
+        # Privacy Core (F01.1): o que é protegido (perfil + chaves da própria Athena) fica num
+        # registro imutável; a autorização de cada mensagem vem de abrir_turno(), nunca de global.
+        self.registro = privacidade.RegistroPrivacidade.do_perfil(
+            self.perfil, cfg.nome_usuario, segredos=[os.environ.get(k) for k in sorted(CHAVES_DA_ATHENA)])
+
+    def capacidades(self) -> tuple[fer.Capacidade, ...]:
+        """Self-Awareness mínima: o que existe e está ligado agora (não é permissão)."""
+        return fer.capacidades(bool(self.ferramentas))
+
+    def _ancora_de_busca(self) -> dict | None:
+        """Argumentos da última busca nos últimos turnos (consulta escrita por nós, nunca
+        trecho de página). Vem da memória curta: /limpar e sessão expirada apagam junto."""
+        for turno in reversed(self.memoria.turnos[-TURNOS_DA_ANCORA:]):
+            for m in reversed(turno):
+                for chamada in reversed(m.get("tool_calls") or []):  # a última do lote (Codex)
+                    f = chamada.get("function", {})
+                    if f.get("name") == "buscar_web" and (f.get("arguments") or {}).get("consulta"):
+                        return f["arguments"]
+        return None
+
+    @staticmethod
+    def _executar(nome: str, argumentos: dict, ja_buscado: dict, ctx: privacidade.ContextoTurno) -> Resultado:
+        """Mesma busca (consulta + tipo) no mesmo turno reaproveita o resultado, se deu
+        certo. Entre turnos não: "tem certeza?" tem que buscar de novo (decisão 008)."""
+        if nome != "buscar_web" or not isinstance(argumentos, dict):
+            return fer.executar(nome, argumentos, ctx)
+        # tipo malformado vindo do modelo (ex.: lista) quebrava a chave do dicionário (Codex)
+        tipo = "noticias" if argumentos.get("tipo") == "noticias" else "geral"
+        chave = (str(argumentos.get("consulta", "")).strip().lower(), tipo)
+        if chave in ja_buscado:  # mesma busca no turno: reaproveita, sem efeito externo novo
+            return dataclasses.replace(ja_buscado[chave], efeitos=(), reaproveitado=True)
+        resultado = fer.executar(nome, argumentos, ctx)
+        if resultado.confirmado:
+            ja_buscado[chave] = resultado
+        return resultado
+
+    def _evento_ferramenta(self, nome: str, argumentos: dict, ctx: privacidade.ContextoTurno) -> Evento:
+        """Interface vê só o que o REGISTRO declara: nome conhecido (ou rótulo fixo) e as chaves
+        declaradas, com valores sanitizados. Nome ou chave inventados pelo modelo não aparecem."""
+        return Evento("ferramenta", {"nome": fer.nome_registrado(nome), "argumentos":
+                                     privacidade.sanitizar_argumentos(fer.argumentos_declarados(nome, argumentos), ctx)})
+
+    def aquecer(self) -> float:
+        return self.cerebro.aquecer(self.system["content"])
+
+    def responder(self, texto: str) -> Iterator[Evento]:
+        # 1º a PROTEÇÃO, independente do Lexicon e da rede: o que for reconhecido como segredo ou
+        # documento passa a ser conhecido na sessão (só RAM), mesmo se o turno sair fechado.
+        # Aprender proteção nunca vira autorização.
+        try:
+            self.registro = self.registro.aprender(texto)
+        except Exception:  # noqa: BLE001 — reconhecimento falhou: o turno abaixo sai fechado
+            pass
+        # 2º o contexto explícito e imutável do turno: autorização vale só para esta mensagem.
+        ctx = privacidade.abrir_turno(texto, self.registro)
+        try:
+            yield from self._turno(texto, ctx)
+        finally:
+            ctx.encerrar()  # acabou o turno: o contexto e as liberações dele não servem mais
+
+    def _turno(self, texto: str, ctx: privacidade.ContextoTurno) -> Iterator[Evento]:
+        agora = datetime.now()
+        sinais = self.motor.perceber(texto, agora)
+        avisos = analisar_repeticao(
+            self.memoria.ultimas_respostas(4),
+            self.memoria.ultimas_perguntas(4) + [texto],
+            self.cfg.temas_vigiados,
+        )
+        if pergunta_sobre_ela(texto):
+            avisos.append(
+                "ele perguntou sobre o que você é ou sente: responda em uma ou duas frases, do seu jeito, "
+                "no presente, sem filosofar sobre corpo, biologia ou processamento. Se ele perguntou a sério "
+                "se você é uma IA, confirme com naturalidade numa frase."
+            )
+        resultados: list[Resultado] = []
+        retidas: list[str] = []
+        ja_buscado: dict = {}
+        ancora = self._ancora_de_busca()
+        # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
+        seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)
+        busca_automatica = bool(self.ferramentas) and (pede_atualidade(texto) or seguimento)
+        if not self.ferramentas and pede_atualidade(texto):
+            avisos.append(AVISO_SEM_INTERNET)
+        if busca_automatica and not ctx.valido:
+            avisos.append(AVISO_BUSCA_RECUSADA)  # sem proteção, nada sai; nem gera a consulta
+            busca_automatica = False
+        despedida = eh_despedida(texto, ja_conversou=bool(self.memoria.turnos))
+        if despedida:
+            avisos.append("ele está se despedindo: responda com uma despedida curta e natural.")
+
+        busca_feita: list[dict] = []
+        if busca_automatica:
+            # O modelo decide mal quando buscar (testado: ignorou o aviso e inventou
+            # a versão do Ollama). Então o código busca antes, como se ela tivesse
+            # chamado a ferramenta, e ela segue livre pra buscar de novo.
+            # O código decide QUANDO buscar; o modelo escreve O QUE buscar.
+            # O assunto pode ter vindo da resposta dela ("tem Barcelona amanhã" → "que horas?").
+            conversa = [f"ele: {p}" for p in self.memoria.ultimas_perguntas(2)]
+            conversa += [f"você: {r[:200]}" for r in self.memoria.ultimas_respostas(1)]
+            if seguimento and not pede_atualidade(texto):
+                # "Quando?" pede data de algo já falado: busca geral (notícias só olham a semana).
+                tipo = "geral" if pede_data(texto) else ancora.get("tipo", "geral")
+            else:
+                tipo = tipo_de_busca(texto)
+            # Âncora só se a pergunta depende do assunto anterior: "Qual o preço do Bitcoin
+            # agora?" é completa e recebia "Barcelona" como âncora (Codex).
+            depende = seguimento and (not pede_atualidade(texto) or len(texto.split()) <= 4)
+            consulta = self.cerebro.gerar_consulta(
+                texto, f"{agora:%d/%m/%Y}", conversa,
+                ancora=ancora["consulta"] if depende else None,
+                contexto_local=self.cidade if precisa_de_lugar(texto) else "",
+            )
+            args = {"consulta": consulta, "tipo": tipo}
+            yield self._evento_ferramenta("buscar_web", args, ctx)
+            chamada = {"role": "assistant", "content": "",
+                       "tool_calls": [{"function": {"name": "buscar_web", "arguments": args}}]}
+            r = self._executar("buscar_web", args, ja_buscado, ctx)
+            resultados.append(r)
+            yield Evento("desfecho", r.evento())
+            busca_feita = [chamada, {"role": "tool", "content": r.para_modelo(), "tool_name": "buscar_web"}]
+            if r.desfecho == Desfecho.RECUSADO:
+                avisos.append(AVISO_BUSCA_RECUSADA)
+            elif not r.confirmado:
+                avisos.append(AVISO_BUSCA_FALHOU)
+            else:
+                avisos.append(AVISO_BUSCA)
+                if seguimento:
+                    avisos.append(AVISO_SEGUIMENTO)
+                if dado_volatil(texto) or dado_volatil(consulta):
+                    avisos.append(AVISO_VOLATIL)
+        contexto = bloco_contexto(agora, self.motor.descrever(agora, "o " + self.cfg.nome_usuario), avisos, texto)
+
+        # No histórico fica a mensagem crua; o [contexto] só vai na mensagem atual.
+        turno: list[dict] = [{"role": "user", "content": texto}, *busca_feita]
+        enviadas: list[dict] = [{"role": "user", "content": f"{contexto}\n\n{texto}"}, *busca_feita]
+        resposta_final = ""
+        metricas: dict = {}
+
+        repetiu_vazia = False
+        for _ in range(MAX_RODADAS_FERRAMENTA + 1):  # +1: a nova tentativa de resposta vazia
+            mensagens = [self.system, *self.memoria.mensagens(), *enviadas]
+            resposta, chamadas = "", []
+            # Fronteira de exibição: a rodada inteira fica retida; no fim é sanitizada e conferida
+            # (alegação sem evidência até aqui não sai, nem em rodada intermediária).
+            filtro = RetencaoDaRodada(resultados, lambda t: privacidade.sanitizar_saida(t, self.registro))
+            for ev in self.cerebro.conversar(mensagens, self.ferramentas, self.pensar):
+                if ev.tipo == "texto":
+                    resposta += ev.dado
+                    filtro.receber(ev.dado)
+                elif ev.tipo == "ferramentas":
+                    chamadas = ev.dado
+                elif ev.tipo == "metricas":
+                    metricas = ev.dado
+                elif ev.tipo == "pensamento":
+                    yield Evento("pensamento")  # só o sinal: o raciocínio cru não vai para a interface
+                else:
+                    yield ev
+            if pronto := filtro.liberar():
+                yield Evento("texto", pronto)
+            retidas += filtro.retidas
+            if filtro.falhou:
+                retidas.append("verificação")
+
+            if not resposta.strip() and not chamadas and not repetiu_vazia:
+                # O modelo às vezes encerra sem gerar nada (visto 1 vez em 10 na
+                # validação da persona; não reproduzível). Gera de novo uma vez.
+                repetiu_vazia = True
+                continue
+
+            msg = {"role": "assistant", "content": filtro.exibido}  # histórico = o que ele de fato viu
+            if chamadas:
+                msg["tool_calls"] = [{"function": {"name": c.nome, "arguments": c.argumentos}} for c in chamadas]
+            enviadas.append(msg)
+            turno.append(msg)
+            if not chamadas:
+                resposta_final = filtro.exibido
+                break
+            for c in chamadas:
+                yield self._evento_ferramenta(c.nome, c.argumentos, ctx)
+                if self.ferramentas:
+                    r = self._executar(c.nome, c.argumentos, ja_buscado, ctx)
+                else:  # ferramentas desligadas: o pedido do modelo não vira efeito
+                    r = Resultado(fer.nome_registrado(c.nome), Desfecho.NAO_TENTADO, {}, "ferramentas_desligadas")
+                resultados.append(r)
+                yield Evento("desfecho", r.evento())
+                m = {"role": "tool", "content": r.para_modelo(), "tool_name": fer.nome_registrado(c.nome)}
+                enviadas.append(m)
+                turno.append(m)
+
+        if metricas:
+            yield Evento("metricas", metricas)
+
+        # Outcome Verifier: o trecho com alegação sem evidência já foi retido ANTES de aparecer;
+        # o aviso só conta que houve retenção (não diz o conteúdo).
+        if retidas:
+            if "verificação" in retidas:
+                yield Evento("aviso", "parte da resposta foi retida: não deu para conferi-la com segurança.")
+            if itens := ", ".join(DESCRICAO_CATEGORIA.get(c, c) for c in sorted(set(retidas) - {"verificação"})):
+                yield Evento("aviso", f"trecho retido: a resposta afirmava {itens} sem confirmação neste turno.")
+
+        self.memoria.adicionar_turno(turno)
+        self.motor.salvar()
+        if self.diario is not None:
+            # Legado ligado à mão: sai sanitizado. Mitigação, não persistência segura (F01.2).
+            reg = self.registro
+            self.diario.registrar(
+                usuario=privacidade.sanitizar(texto, reg),
+                athena=privacidade.sanitizar(resposta_final, reg),
+                sinais=sorted(sinais),
+                avisos=[privacidade.sanitizar(a, reg) for a in avisos],
+                estado=self.motor.resumo(agora),
+                metricas=metricas,
+                modelo=self.cerebro.modelo,
+            )
+        if despedida:
+            yield Evento("despedida")
+
+    def dormir(self) -> bool:
+        """Salva o estado e libera a VRAM."""
+        self.motor.salvar()
+        return self.cerebro.descarregar()
+
+
+
+--- athena/servidor.py L125–145 ---
+    def _responder(self, texto: str, entregar: Callable[[dict | None], None]) -> None:
+        try:
+            with self._aquecendo:  # se a página acabou de abrir, espera o aquecimento (Antigravity)
+                pass
+            self.expirar_se_parada()
+            despedida = False
+            for ev in self.athena.responder(texto):
+                despedida = despedida or ev.tipo == "despedida"
+                entregar({"tipo": ev.tipo, "dado": ev.dado})
+            if despedida:
+                # Como no terminal: despediu, libera a VRAM e a próxima conversa é nova.
+                self.athena.memoria.limpar()
+                self.athena.dormir()
+        except Exception as exc:
+            # Só tipo e pilha de chamadas: a mensagem da exceção pode carregar dado da conversa.
+            log.error("erro ao responder (%s)\n%s", type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
+            entregar({"tipo": "erro", "dado": "Deu um problema aqui do meu lado. Tenta de novo?"})
+        finally:
+            self.ultima_atividade = self.relogio()
+            self.trava.release()
+            entregar(None)
+
+
+--- athena/servidor.py L163–178 ---
+    def historico(self) -> list[dict]:
+        if not self.ocupada:
+            self.expirar_se_parada()
+        if HISTORICO_PROTEGIDO:
+            return []  # modo protegido: texto cru da memória não sai por HTTP
+        nome = {"user": "voce", "assistant": "athena"}
+        turnos = list(self.athena.memoria.turnos)  # cópia: a thread da resposta pode mexer na lista
+        return [{"de": nome[m["role"]], "texto": m["content"]}
+                for t in turnos for m in t
+                if m["role"] in nome and m.get("content")]
+
+
+# F01.1: o histórico da memória curta é texto cru (pode ter dado protegido que ele digitou).
+# Até existir histórico sanitizado (F01.2), o endpoint responde "indisponível" e a página
+# mantém o que já mostrou. O diário v1 continua desligado.
+HISTORICO_PROTEGIDO = True
+
+
+--- athena/servidor.py L268–273 ---
+    @app.get("/api/historico")
+    def historico(request: Request):
+        if erro := exigir_login(request):
+            return erro
+        return {"mensagens": servico.historico(), "disponivel": not HISTORICO_PROTEGIDO,
+                "motivo": "historico_protegido" if HISTORICO_PROTEGIDO else "", "ocupada": servico.ocupada}
+
+
+--- athena/memoria.py L32–123 ---
+def compactar_ferramenta(conteudo: str) -> str:
+    """Resultado de ferramenta enxuto pro histórico. Uma busca com páginas lidas
+    tem ~2 mil tokens; guardar inteiro faria três buscas comerem o orçamento.
+    A resposta da Athena já carrega o que importava; aqui fica só a referência."""
+    try:
+        dados = json.loads(conteudo)
+    except json.JSONDecodeError:
+        dados = None
+    if isinstance(dados, dict):
+        resultados = dados.get("resultados")
+        desfecho = {"desfecho": dados["desfecho"]} if isinstance(dados.get("desfecho"), str) else {}
+        if isinstance(resultados, list):
+            referencias = []
+            for resultado in resultados:
+                if not isinstance(resultado, dict):
+                    continue
+                referencia = {campo: resultado[campo] for campo in ("titulo", "url") if resultado.get(campo)}
+                if data := resultado.get("data"):
+                    referencia["publicada_em"] = data
+                referencias.append(referencia)
+            return json.dumps({
+                **desfecho,
+                "consulta": dados.get("consulta"),
+                "fonte_busca": dados.get("fonte_busca"),
+                "resultados": referencias,
+                "obs": "Texto das páginas omitido. publicada_em é a data de publicação da notícia. O fato pode ter outra data.",
+            }, ensure_ascii=False)
+        if "texto" in dados:
+            return json.dumps({**desfecho, "url": dados.get("url"), "obs": "texto da página omitido no histórico"},
+                              ensure_ascii=False)
+        if "erro" in dados:
+            erro = str(dados["erro"])
+            if len(erro) > LIMITE_FERRAMENTA_NO_HISTORICO:
+                erro = erro[:LIMITE_FERRAMENTA_NO_HISTORICO - 1] + "…"
+            return json.dumps({**desfecho, "erro": erro}, ensure_ascii=False)
+    if len(conteudo) <= LIMITE_FERRAMENTA_NO_HISTORICO:
+        return conteudo
+    return conteudo[:LIMITE_FERRAMENTA_NO_HISTORICO] + "…(cortado no histórico)"
+
+
+class MemoriaCurta:
+    def __init__(self, orcamento_tokens: int):
+        self.orcamento = orcamento_tokens
+        self.turnos: list[list[dict]] = []
+
+    def adicionar_turno(self, mensagens: list[dict]) -> None:
+        compacto = [
+            {**m, "content": compactar_ferramenta(m.get("content") or "")} if m["role"] == "tool" else m
+            for m in mensagens
+        ]
+        self.turnos.append(compacto)
+        self._aparar()
+
+    def _total(self) -> int:
+        return sum(_tokens_msg(m) for t in self.turnos for m in t)
+
+    def _aparar(self) -> None:
+        if self._total() <= self.orcamento:
+            return
+        alvo = int(self.orcamento * 0.6)
+        while len(self.turnos) > 1 and self._total() > alvo:
+            self.turnos.pop(0)
+
+    def mensagens(self) -> list[dict]:
+        return [m for t in self.turnos for m in t]
+
+    def ultimas_respostas(self, n: int) -> list[str]:
+        out = []
+        for t in self.turnos[-n:]:
+            finais = [m["content"] for m in t if m["role"] == "assistant" and m.get("content")]
+            if finais:
+                out.append(finais[-1])
+        return out
+
+    def ultimas_perguntas(self, n: int) -> list[str]:
+        return [t[0]["content"] for t in self.turnos[-n:] if t and t[0]["role"] == "user"]
+
+    def limpar(self) -> None:
+        self.turnos.clear()
+
+
+class Diario:
+    def __init__(self, pasta: Path):
+        self.pasta = pasta
+
+    def registrar(self, **dados) -> None:
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        agora = datetime.now()
+        arquivo = self.pasta / f"{agora:%Y-%m-%d}.jsonl"
+        linha = {"ts": agora.isoformat(timespec="seconds"), **dados}
+        with open(arquivo, "a", encoding="utf-8") as f:
+            f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+
+
+--- athena/config.py L29–29 ---
+    diario_v1: bool = False  # P-5: diário legado desligado até a persistência segura (F01.2)
+
+
+--- athena/config.py L93–93 ---
+        diario_v1=d["memoria"].get("diario_v1", False) is True,
+
+
+--- config/athena.toml L38–38 ---
+diario_v1 = false
+
+[FIM 07-entrega.txt]

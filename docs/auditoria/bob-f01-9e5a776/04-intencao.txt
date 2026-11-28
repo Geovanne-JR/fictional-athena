@@ -1,0 +1,911 @@
+
+[INÍCIO 04-intencao.txt]
+
+--- athena/lexico.py L1–309 ---
+"""
+Athena Lexicon — evidência linguística PT-BR (F01.1, MVP).
+
+Funções puras sobre a mensagem: tokeniza, normaliza numa representação
+AUXILIAR (minúsculas, sem acento, abreviação expandida) e devolve evidências
+tipadas (pedido de busca, negação, hipótese, condição futura...).
+
+Limites de propósito (docs/decisoes/propostas/F-ADR-004):
+- O texto original nunca é alterado; cada token guarda o trecho e a posição.
+- Evidência não é permissão. Quem decide é o Privacy Core (privacidade.py).
+- Nada de similaridade aproximada: só formas exatas do recurso versionado.
+- Recurso inválido ou ausente → análise vazia marcada como indisponível,
+  e quem consome trata isso como "sem autorização" (fecha, não abre).
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+ARQUIVO_RECURSOS = Path(__file__).with_name("recursos") / "lexico_pt_br.json"
+MAX_CARACTERES = 20_000  # acima disso a análise não sustenta autorização (fica incompleta)
+JANELA_NEGACAO = 4       # palavras entre "não" e o verbo que ele nega
+
+_LISTAS = ("pedido_busca", "pedido_leitura", "determinantes", "negacoes", "verbos_de_saida", "retratacoes",
+           "hipoteses", "condicionais_cordiais", "condicoes_futuras", "adverbios_futuros", "citacao_verbal",
+           "aspas", "separadores_de_clausula", "prefixos_de_pedido", "molduras_infinitivo", "molduras_subjuntivo",
+           "exclusoes_de_escopo", "referencias_indeterminadas")
+_PONTUACAO_CLAUSULA = frozenset(".;!?\n")
+URL = r"https?://[^\s<>\"'«»“”]*[^\s<>\"'«»“”.,;:!?)\]}]"
+_TOKEN = re.compile(rf"(?P<url>{URL})|\w+(?:[-'’]\w+)*|[^\w\s]|\n", re.I)
+
+
+class TipoEvidencia(StrEnum):
+    PEDIDO_BUSCA = "pedido_busca"
+    PEDIDO_LEITURA = "pedido_leitura"
+    NEGACAO = "negacao"
+    PROIBICAO = "proibicao"
+    RETRATACAO = "retratacao"
+    HIPOTESE = "hipotese"
+    CONDICAO_FUTURA = "condicao_futura"
+    TEMPO_FUTURO = "tempo_futuro"
+    CITACAO = "citacao"
+    AFIRMACAO_EXECUCAO = "afirmacao_execucao"
+
+
+@dataclass(frozen=True)
+class Token:
+    original: str = field(repr=False)  # exatamente como veio
+    inicio: int                        # posição no texto original
+    fim: int
+    normal: str = field(repr=False)    # minúsculo, sem acento (comparar nomes/valores)
+    forma: str = field(repr=False)     # normal com abreviação expandida (só para evidência)
+    clausula: int = 0
+    url: bool = False                  # URL inteira é um token só (nunca é expandida)
+
+
+@dataclass(frozen=True)
+class Evidencia:
+    tipo: TipoEvidencia
+    inicio: int      # índice do primeiro token
+    fim: int         # índice depois do último token
+    clausula: int
+    gatilho: str     # expressão do recurso que casou (vocabulário público, nunca valor do usuário)
+    categoria: str = ""
+
+
+@dataclass(frozen=True)
+class AnaliseLexical:
+    original: str = field(repr=False)
+    tokens: tuple[Token, ...] = field(repr=False)
+    evidencias: tuple[Evidencia, ...]
+    versao_recursos: str
+    disponivel: bool = True   # recurso carregado e válido
+    completa: bool = True     # texto dentro do limite
+    recursos: Recursos | None = field(default=None, repr=False, compare=False)  # o vocabulário usado
+
+    def de(self, tipo: TipoEvidencia) -> tuple[Evidencia, ...]:
+        return tuple(e for e in self.evidencias if e.tipo == tipo)
+
+    def trecho(self, inicio: int, fim: int) -> str:
+        """Trecho ORIGINAL entre dois índices de token (fim exclusivo)."""
+        if inicio >= fim or inicio >= len(self.tokens):
+            return ""
+        fim = min(fim, len(self.tokens))
+        return self.original[self.tokens[inicio].inicio:self.tokens[fim - 1].fim]
+
+    def fim_da_clausula(self, indice: int) -> int:
+        clausula = self.tokens[indice].clausula
+        j = indice
+        while j < len(self.tokens) and self.tokens[j].clausula == clausula:
+            j += 1
+        return j
+
+
+@dataclass(frozen=True)
+class Recursos:
+    versao: str
+    abreviacoes: dict[str, str]
+    listas: dict[str, tuple[tuple[str, ...], ...]]  # expressão → palavras
+    afirmacoes: dict[str, tuple[tuple[str, ...], ...]]
+    disponivel: bool = True
+
+
+RECURSOS_INDISPONIVEIS = Recursos("indisponivel", {}, {}, {}, disponivel=False)
+
+# Piso de VERIFICAÇÃO (F01.1 r3): se o recurso falhar, a conversa local continua e ainda é
+# preciso conferir "pesquisei"/"li a página" antes de exibir. Só afirmações e negações;
+# nenhuma lista que conceda algo. A autorização nunca usa este piso (abrir_turno exige o recurso).
+_AFIRMACOES_MINIMAS = {
+    "busca": ("pesquisei", "busquei", "procurei", "acabei de pesquisar", "acabei de buscar"),
+    "leitura": ("li a pagina", "li a materia", "li o site", "li a noticia", "abri a pagina", "acessei o site"),
+    "web": ("olhei na internet", "vi na internet", "conferi na internet"),
+    "pc": ("olhei o pc", "olhei seu pc", "verifiquei o pc", "verifiquei seu pc"),
+    "qualquer": ("conferi", "chequei", "verifiquei", "confirmei", "executei"),
+}
+RECURSOS_DE_VERIFICACAO_MINIMOS = Recursos(
+    "piso-verificacao-f01.1",
+    {"n": "nao"},
+    {nome: (() if nome != "negacoes" else (("nao",), ("nunca",), ("nem",), ("sem",))) for nome in _LISTAS},
+    {cat: tuple(tuple(x.split()) for x in exprs) for cat, exprs in _AFIRMACOES_MINIMAS.items()},
+    disponivel=True,
+)
+
+
+def recursos_de_verificacao() -> Recursos:
+    """Recurso para conferir alegações: o versionado, ou o piso mínimo se ele falhar."""
+    rec = carregar_recursos()
+    return rec if rec.disponivel else RECURSOS_DE_VERIFICACAO_MINIMOS
+
+
+def dobrar(texto: str) -> str:
+    """Minúsculas e sem acento, MESMO comprimento do original (posições continuam
+    valendo). 'Ação' → 'acao'. Caractere sem forma ASCII simples fica como está."""
+    saida = []
+    for c in texto:
+        base = unicodedata.normalize("NFKD", c)[:1] or c
+        saida.append(base.lower() if len(base.lower()) == 1 else c)
+    return "".join(saida)
+
+
+def normalizar(texto: str) -> str:
+    """Forma auxiliar para comparação (não substitui o texto)."""
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode().lower()
+
+
+def _palavras(expr: str) -> tuple[str, ...]:
+    return tuple(normalizar(expr).split())
+
+
+def validar_recursos(dados: object) -> Recursos:
+    """Recurso malformado não vira vocabulário parcial: ou tudo, ou indisponível."""
+    if not isinstance(dados, dict) or not isinstance(dados.get("versao"), str):
+        raise ValueError("recurso sem versão")
+    abrev = dados.get("abreviacoes")
+    if not isinstance(abrev, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in abrev.items()):
+        raise ValueError("abreviações inválidas")
+    listas = {}
+    for nome in _LISTAS:
+        valor = dados.get(nome)
+        if not isinstance(valor, list) or not valor or not all(isinstance(x, str) and x.strip() for x in valor):
+            raise ValueError(f"lista inválida: {nome}")
+        expressoes = tuple(_palavras(x) if nome != "aspas" else (x,) for x in valor)
+        if not all(expressoes):
+            raise ValueError(f"expressão vazia depois de normalizar: {nome}")
+        listas[nome] = expressoes
+    afirm = dados.get("afirmacoes_execucao")
+    if not isinstance(afirm, dict) or not afirm:
+        raise ValueError("afirmações inválidas")
+    afirmacoes = {}
+    for cat, valor in afirm.items():
+        if not isinstance(valor, list) or not all(isinstance(x, str) and _palavras(x) for x in valor):
+            raise ValueError("afirmações inválidas")
+        afirmacoes[cat] = tuple(_palavras(x) for x in valor)
+    return Recursos(dados["versao"], {normalizar(k): normalizar(v) for k, v in abrev.items()}, listas, afirmacoes)
+
+
+@lru_cache(maxsize=1)
+def carregar_recursos(caminho: Path = ARQUIVO_RECURSOS) -> Recursos:
+    try:
+        return validar_recursos(json.loads(caminho.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return RECURSOS_INDISPONIVEIS
+
+
+def _tokenizar(texto: str, rec: Recursos) -> tuple[Token, ...]:
+    separadores = rec.listas.get("separadores_de_clausula", ())
+    um = {s[0] for s in separadores if len(s) == 1}
+    tokens: list[Token] = []
+    clausula = 0
+    for m in _TOKEN.finditer(texto):
+        bruto = m.group()
+        if m.group("url"):
+            tokens.append(Token(bruto, m.start(), m.end(), normalizar(bruto), "<url>", clausula, url=True))
+            continue
+        normal = normalizar(bruto)
+        if bruto in _PONTUACAO_CLAUSULA:
+            entre_alfanumericos = (bruto == "." and 0 < m.start() and m.end() < len(texto)
+                                   and texto[m.start() - 1].isalnum() and texto[m.end()].isalnum())
+            if not entre_alfanumericos:  # "3.12" e "ge.globo" não encerram a frase
+                clausula += 1
+            continue
+        if normal in um or (normal == "que" and tokens and tokens[-1].normal == "so"):
+            clausula += 1  # "mas", "porém", "só que" abrem outra cláusula
+        forma = rec.abreviacoes.get(normal, normal) if normal else bruto
+        tokens.append(Token(bruto, m.start(), m.end(), normal or bruto, forma, clausula))
+    return tuple(tokens)
+
+
+def _sequencia(tokens: tuple[Token, ...]) -> list[tuple[str, int]]:
+    """(palavra, índice do token): abreviação expandida pode virar duas palavras."""
+    seq = []
+    for i, t in enumerate(tokens):
+        for p in t.forma.split():
+            seq.append((p, i))
+    return seq
+
+
+def _casar(seq: list[tuple[str, int]], tokens, expressoes) -> list[tuple[int, int, str]]:
+    """Todas as ocorrências exatas das expressões, dentro de uma cláusula só."""
+    achados = []
+    for expr in expressoes:
+        n = len(expr)
+        for k in range(len(seq) - n + 1):
+            if tuple(p for p, _ in seq[k:k + n]) != expr:
+                continue
+            ini, fim = seq[k][1], seq[k + n - 1][1] + 1
+            if tokens[ini].clausula == tokens[fim - 1].clausula:
+                achados.append((ini, fim, " ".join(expr)))
+    return achados
+
+
+def _dentro_de_aspas(texto: str, rec: Recursos) -> list[tuple[int, int]]:
+    aspas = {a[0] for a in rec.listas.get("aspas", ())}
+    abertas = [i for i, c in enumerate(texto) if c in aspas
+               and not (c in "'’" and 0 < i < len(texto) - 1 and texto[i - 1].isalnum() and texto[i + 1].isalnum())]
+    return [(abertas[i], abertas[i + 1]) for i in range(0, len(abertas) - 1, 2)]
+
+
+def analisar(texto: str, recursos: Recursos | None = None) -> AnaliseLexical:
+    rec = recursos if recursos is not None else carregar_recursos()
+    if not rec.disponivel:
+        return AnaliseLexical(texto, (), (), rec.versao, disponivel=False)
+    completa = len(texto) <= MAX_CARACTERES
+    base = texto if completa else texto[:MAX_CARACTERES]
+    tokens = _tokenizar(base, rec)
+    seq = _sequencia(tokens)
+    L = rec.listas
+    ev: list[Evidencia] = []
+
+    def add(tipo, ini, fim, gatilho, categoria=""):
+        ev.append(Evidencia(tipo, ini, fim, tokens[ini].clausula, gatilho, categoria))
+
+    determinantes = {d[0] for d in L["determinantes"]}
+    for ini, fim, g in _casar(seq, tokens, L["pedido_busca"]):
+        anterior = tokens[ini - 1] if ini > 0 else None
+        if anterior and anterior.clausula == tokens[ini].clausula and anterior.forma in determinantes:
+            continue  # "a pesquisa", "essa busca": substantivo, não pedido
+        add(TipoEvidencia.PEDIDO_BUSCA, ini, fim, g)
+    for ini, fim, g in _casar(seq, tokens, L["pedido_leitura"]):
+        add(TipoEvidencia.PEDIDO_LEITURA, ini, fim, g)
+
+    negacoes = _casar(seq, tokens, L["negacoes"])
+    alvos_negaveis = L["verbos_de_saida"] + L["pedido_busca"] + L["pedido_leitura"]
+    verbos = _casar(seq, tokens, alvos_negaveis)
+    for ini, fim, g in negacoes:
+        add(TipoEvidencia.NEGACAO, ini, fim, g)
+        for vi, vf, vg in verbos:
+            if tokens[vi].clausula == tokens[ini].clausula and 0 < vi - ini <= JANELA_NEGACAO:
+                add(TipoEvidencia.PROIBICAO, ini, vf, f"{g} … {vg}")
+                break
+
+    for ini, fim, g in _casar(seq, tokens, L["retratacoes"]):
+        add(TipoEvidencia.RETRATACAO, ini, fim, g)
+    inicios_de_pedido = {e.inicio for e in ev if e.tipo == TipoEvidencia.PEDIDO_BUSCA}
+
+    def cordial_isolado(ci: int, cf: int) -> bool:
+        """'se puder, pesquisa' / 'pesquisa X se puder' sim; 'se puder ver o tempo...' não."""
+        return (cf >= len(tokens) or tokens[cf].clausula != tokens[ci].clausula
+                or tokens[cf].original == "," or cf in inicios_de_pedido)
+
+    cordiais = [(ci, cf) for ci, cf, _ in _casar(seq, tokens, L["condicionais_cordiais"]) if cordial_isolado(ci, cf)]
+    for ini, fim, g in _casar(seq, tokens, L["hipoteses"]):
+        if any(ci == ini for ci, _ in cordiais):
+            continue  # "se puder, pesquisa..." é pedido educado, não hipótese
+        add(TipoEvidencia.HIPOTESE, ini, fim, g)
+    for ini, fim, g in _casar(seq, tokens, L["condicoes_futuras"]):
+        add(TipoEvidencia.CONDICAO_FUTURA, ini, fim, g)
+    for ini, fim, g in _casar(seq, tokens, L["adverbios_futuros"]):
+        add(TipoEvidencia.TEMPO_FUTURO, ini, fim, g)
+    for ini, fim, g in _casar(seq, tokens, L["citacao_verbal"]):
+        add(TipoEvidencia.CITACAO, ini, fim, g)
+    for a, b in _dentro_de_aspas(base, rec):
+        dentro = [i for i, t in enumerate(tokens) if a < t.inicio and t.fim <= b]
+        if dentro:
+            add(TipoEvidencia.CITACAO, dentro[0], dentro[-1] + 1, "aspas")
+    for categoria, expressoes in rec.afirmacoes.items():
+        for ini, fim, g in _casar(seq, tokens, expressoes):
+            negada = any(tokens[ni].clausula == tokens[ini].clausula and 0 < ini - ni <= 2
+                         for ni, _, _ in negacoes)
+            if not negada:  # "não pesquisei" não é afirmação de ter pesquisado
+                add(TipoEvidencia.AFIRMACAO_EXECUCAO, ini, fim, g, categoria)
+
+    ev.sort(key=lambda e: (e.inicio, e.fim, e.tipo))
+    return AnaliseLexical(texto, tokens, tuple(ev), rec.versao, disponivel=True, completa=completa, recursos=rec)
+
+
+--- athena/recursos/lexico_pt_br.json L1–399 ---
+{
+  "versao": "f01.1-2026-11-27-r3",
+  "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
+  "abreviacoes": {
+    "vc": "voce",
+    "vcs": "voces",
+    "q": "que",
+    "oq": "o que",
+    "n": "nao",
+    "nao": "nao",
+    "naum": "nao",
+    "tb": "tambem",
+    "tbm": "tambem",
+    "pq": "porque",
+    "dnv": "de novo",
+    "qnd": "quando",
+    "qdo": "quando",
+    "pfv": "por favor",
+    "pf": "por favor",
+    "pls": "por favor",
+    "td": "tudo",
+    "msm": "mesmo",
+    "agr": "agora",
+    "hj": "hoje",
+    "amn": "amanha",
+    "dps": "depois",
+    "blz": "beleza",
+    "vlw": "valeu",
+    "pesq": "pesquisa",
+    "net": "internet",
+    "pra": "para",
+    "pro": "para o"
+  },
+  "pedido_busca": [
+    "pesquisa",
+    "pesquise",
+    "pesquisem",
+    "pesquisar",
+    "pesquisa ai",
+    "procura",
+    "procure",
+    "procurem",
+    "procurar",
+    "procura ai",
+    "busca",
+    "busque",
+    "busquem",
+    "buscar",
+    "busca ai",
+    "googla",
+    "googlar",
+    "googleia",
+    "googlear",
+    "joga no google",
+    "da um google",
+    "da uma googlada",
+    "ve na internet",
+    "veja na internet",
+    "olha na internet",
+    "olhe na internet",
+    "ve no google",
+    "olha no google",
+    "faz uma pesquisa",
+    "faca uma pesquisa",
+    "faz uma busca",
+    "faca uma busca",
+    "da uma pesquisada",
+    "da uma buscada",
+    "da uma olhada na internet"
+  ],
+  "pedido_leitura": [
+    "le",
+    "leia",
+    "ler",
+    "abre",
+    "abra",
+    "abrir",
+    "acessa",
+    "acesse",
+    "acessar",
+    "entra",
+    "entre",
+    "entrar",
+    "olha",
+    "olhe",
+    "ve",
+    "veja",
+    "resume",
+    "resuma",
+    "resumir"
+  ],
+  "determinantes": [
+    "a",
+    "as",
+    "o",
+    "os",
+    "uma",
+    "umas",
+    "um",
+    "uns",
+    "essa",
+    "esta",
+    "aquela",
+    "sua",
+    "minha",
+    "tua",
+    "nessa",
+    "nesta",
+    "na",
+    "da",
+    "pela",
+    "numa",
+    "dessa",
+    "desta",
+    "nossa",
+    "outra",
+    "nova"
+  ],
+  "negacoes": [
+    "nao",
+    "nunca",
+    "jamais",
+    "nem",
+    "sem"
+  ],
+  "verbos_de_saida": [
+    "manda",
+    "mande",
+    "mandar",
+    "envia",
+    "envie",
+    "enviar",
+    "coloca",
+    "coloque",
+    "colocar",
+    "poe",
+    "ponha",
+    "usa",
+    "use",
+    "usar",
+    "inclui",
+    "inclua",
+    "incluir",
+    "compartilha",
+    "compartilhe",
+    "compartilhar",
+    "expoe",
+    "exponha",
+    "expor",
+    "divulga",
+    "divulgue",
+    "divulgar",
+    "passa",
+    "passe",
+    "passar"
+  ],
+  "retratacoes": [
+    "deixa para la",
+    "deixa quieto",
+    "esquece",
+    "esqueca",
+    "pensando bem",
+    "melhor nao",
+    "cancela",
+    "cancele",
+    "desconsidera",
+    "desconsidere",
+    "ignora o que eu disse",
+    "mudei de ideia",
+    "nao quero mais",
+    "nao precisa"
+  ],
+  "hipoteses": [
+    "se",
+    "caso",
+    "e se",
+    "suponha",
+    "supondo",
+    "supoe",
+    "imagina",
+    "imagine",
+    "hipoteticamente",
+    "seria possivel",
+    "sera que",
+    "por exemplo",
+    "digamos"
+  ],
+  "condicionais_cordiais": [
+    "se puder",
+    "se possivel",
+    "se nao for incomodo",
+    "se voce puder",
+    "se nao se importar"
+  ],
+  "condicoes_futuras": [
+    "quando eu",
+    "assim que eu",
+    "so quando",
+    "somente quando",
+    "apenas quando",
+    "depois que eu",
+    "depois da minha",
+    "depois do meu",
+    "se eu confirmar",
+    "se eu autorizar",
+    "se eu deixar",
+    "ate eu",
+    "sinal verde",
+    "quando eu disser",
+    "quando eu mandar",
+    "na proxima vez",
+    "deixa para depois",
+    "outra hora",
+    "mais tarde",
+    "daqui a pouco"
+  ],
+  "adverbios_futuros": [
+    "amanha",
+    "depois",
+    "semana que vem",
+    "outro dia",
+    "mes que vem"
+  ],
+  "citacao_verbal": [
+    "disse",
+    "falou",
+    "pediu",
+    "mandou",
+    "escreveu",
+    "perguntou",
+    "mandaram",
+    "pediram",
+    "disseram"
+  ],
+  "aspas": [
+    "\"",
+    "“",
+    "”",
+    "«",
+    "»",
+    "'",
+    "‘",
+    "’"
+  ],
+  "separadores_de_clausula": [
+    "mas",
+    "porem",
+    "entretanto",
+    "contudo",
+    "so que",
+    "todavia"
+  ],
+  "afirmacoes_execucao": {
+    "busca": [
+      "pesquisei",
+      "busquei",
+      "procurei",
+      "dei uma pesquisada",
+      "dei uma buscada",
+      "olhei no google",
+      "segundo a minha pesquisa",
+      "na minha pesquisa",
+      "acabei de pesquisar",
+      "acabei de buscar",
+      "acabei de procurar",
+      "fui atras"
+    ],
+    "leitura": [
+      "li a pagina",
+      "li a materia",
+      "li o site",
+      "li a noticia",
+      "li o artigo",
+      "li o texto",
+      "abri a pagina",
+      "abri o site",
+      "abri o link",
+      "acessei a pagina",
+      "acessei o site",
+      "acessei o link"
+    ],
+    "web": [
+      "dei uma olhada na internet",
+      "olhei na internet",
+      "olhei na web",
+      "vi na internet",
+      "chequei na internet",
+      "conferi na internet",
+      "achei na internet"
+    ],
+    "pc": [
+      "olhei o pc",
+      "olhei seu pc",
+      "olhei o seu pc",
+      "chequei o pc",
+      "chequei seu pc",
+      "verifiquei o pc",
+      "verifiquei seu pc",
+      "conferi o pc",
+      "conferi seu pc",
+      "olhei aqui no pc",
+      "medi a temperatura"
+    ],
+    "qualquer": [
+      "conferi",
+      "chequei",
+      "verifiquei",
+      "confirmei",
+      "executei",
+      "rodei",
+      "acabei de ver",
+      "acabei de conferir"
+    ]
+  },
+  "prefixos_de_pedido": [
+    "athena",
+    "ei",
+    "oi",
+    "ola",
+    "por",
+    "favor",
+    "entao",
+    "agora",
+    "ai",
+    "e",
+    "so",
+    "rapidinho",
+    "la",
+    "ja",
+    "me",
+    "voce",
+    "vai",
+    "bora",
+    "beleza",
+    "ok",
+    "certo",
+    "tipo",
+    "olha",
+    "faz"
+  ],
+  "molduras_infinitivo": [
+    "pode",
+    "poderia",
+    "consegue",
+    "conseguiria",
+    "da para",
+    "tem como",
+    "vai",
+    "bora",
+    "vamos",
+    "me ajuda a",
+    "ajuda a",
+    "pode me",
+    "poderia me",
+    "consegue me"
+  ],
+  "molduras_subjuntivo": [
+    "quero que",
+    "queria que",
+    "preciso que",
+    "gostaria que",
+    "quero que voce",
+    "queria que voce",
+    "preciso que voce",
+    "gostaria que voce"
+  ],
+  "exclusoes_de_escopo": [
+    "sem",
+    "nao",
+    "nem",
+    "exceto",
+    "menos",
+    "tirando",
+    "excluindo",
+    "salvo",
+    "fora"
+  ],
+  "referencias_indeterminadas": [
+    "meu",
+    "minha",
+    "meus",
+    "minhas",
+    "ele",
+    "ela",
+    "eles",
+    "elas",
+    "dele",
+    "dela",
+    "nome",
+    "apelido",
+    "apelidos",
+    "dados",
+    "isso",
+    "esse",
+    "essa",
+    "aquele",
+    "aquilo"
+  ]
+}
+
+
+--- athena/roteador.py L1–191 ---
+"""
+Cognitive Router (F01.1, mínimo): transforma evidências do Lexicon em
+INTENÇÕES CANDIDATAS. Candidata não é permissão: só o Privacy Core
+(privacidade.py) decide o que pode sair, e decide pelo pior caso.
+
+Regra de ouro: evidência que tira autorização pode ser larga (um "não"
+a mais só deixa a Athena mais cautelosa); evidência que concede tem que ser
+estreita e inequívoca. Na dúvida, a intenção sai com impedimento.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from .lexico import JANELA_NEGACAO, AnaliseLexical, TipoEvidencia
+
+MAX_PALAVRAS_ESCOPO = 12  # o pedido "pesquisa X" vale para X, não para a mensagem inteira
+
+
+class TipoIntencao(StrEnum):
+    BUSCAR = "buscar"
+    LER_URL = "ler_url"
+
+
+@dataclass(frozen=True)
+class IntencaoCandidata:
+    tipo: TipoIntencao
+    escopo: str = field(repr=False)       # trecho ORIGINAL a que o pedido se refere
+    impedimentos: tuple[str, ...] = ()    # rótulos: negacao, hipotese, condicao_futura, ...
+
+    @property
+    def inequivoca(self) -> bool:
+        return not self.impedimentos
+
+
+def _impedimentos(analise: AnaliseLexical, ini: int, fim: int) -> list[str]:
+    """Tudo o que torna o pedido nas posições [ini, fim) não-atual ou não-afirmativo."""
+    clausula = analise.tokens[ini].clausula
+    motivos = []
+    for e in analise.evidencias:
+        mesma = e.clausula == clausula
+        antes = e.fim <= ini
+        if e.tipo == TipoEvidencia.NEGACAO and mesma and 0 <= ini - e.fim < JANELA_NEGACAO:
+            motivos.append("negacao")
+        elif e.tipo == TipoEvidencia.PROIBICAO and not (e.inicio < ini and e.fim == fim):
+            motivos.append("proibicao")  # outra proibição na mensagem: ambiguidade, vale a mais restrita
+        elif e.tipo == TipoEvidencia.HIPOTESE and mesma:
+            # antes ("se eu pedir, pesquisa") ou posposta ("pesquisa X se der tempo"): não é pedido atual
+            motivos.append("hipotese" if antes else "condicao_posposta")
+        elif e.tipo == TipoEvidencia.CONDICAO_FUTURA:
+            motivos.append("condicao_futura")
+        elif e.tipo == TipoEvidencia.TEMPO_FUTURO and mesma and antes:
+            motivos.append("condicao_futura")
+        elif e.tipo == TipoEvidencia.RETRATACAO and e.inicio >= ini:
+            motivos.append("retratacao")  # retratou DEPOIS do pedido: vale a retratação
+        elif e.tipo == TipoEvidencia.CITACAO and ((e.inicio <= ini and fim <= e.fim) or (mesma and antes)):
+            motivos.append("citacao")
+    return sorted(set(motivos))
+
+
+def _lista(rec, nome: str) -> tuple[tuple[str, ...], ...]:
+    return rec.listas.get(nome, ()) if rec is not None else ()
+
+
+def _pedido_atual(analise: AnaliseLexical, ini: int, gatilho: str) -> bool:
+    """Evidência POSITIVA de pedido feito agora (F01.1 r2). Antes do verbo, no mesmo trecho
+    (desde o início da cláusula ou da última vírgula), só pode haver vocativo/cortesia e,
+    para infinitivo, uma moldura de pedido ("pode pesquisar"). "Eu costumo pesquisar X"
+    e "o pesquisador" não concedem nada."""
+    rec = analise.recursos
+    if rec is None:
+        return False
+    tokens = analise.tokens
+    clausula = tokens[ini].clausula
+    j = ini
+    while j > 0 and tokens[j - 1].clausula == clausula and tokens[j - 1].original != ",":
+        j -= 1
+    palavras = [p for t in tokens[j:ini] for p in t.forma.split() if any(c.isalnum() for c in p)]
+    for cordial in _lista(rec, "condicionais_cordiais"):  # "se puder pesquisa X"
+        if tuple(palavras[:len(cordial)]) == cordial:
+            palavras = palavras[len(cordial):]
+            break
+    permitidos = {p[0] for p in _lista(rec, "prefixos_de_pedido")}
+    infinitivo = gatilho.split()[0].endswith("r")
+    resto = list(palavras)
+    while resto and resto[0] in permitidos and not (infinitivo and (resto[0],) in _lista(rec, "molduras_infinitivo")):
+        resto.pop(0)
+    while resto and resto[-1] in permitidos and resto[-1] in ("me", "voce", "por", "favor"):
+        resto.pop()
+    if infinitivo:
+        return tuple(resto) in set(_lista(rec, "molduras_infinitivo"))
+    return not resto or tuple(resto) in set(_lista(rec, "molduras_subjuntivo"))
+
+
+def _fim_do_escopo(analise: AnaliseLexical, inicio: int, limite: int) -> int:
+    """O escopo para antes de uma exclusão: "pesquisa notícias sem Fulano" vale só para "notícias"."""
+    exclusoes = {p[0] for p in _lista(analise.recursos, "exclusoes_de_escopo")}
+    for k in range(inicio, limite):
+        if analise.tokens[k].forma in exclusoes:
+            return k
+    return limite
+
+
+@dataclass(frozen=True)
+class Exclusoes:
+    """O que a mensagem EXCLUI explicitamente. Vale para o turno inteiro e prevalece sobre
+    qualquer autorização do mesmo termo ("pesquisa Fulano e Fufu, exceto Fufu")."""
+    trechos: tuple[str, ...] = field(default=(), repr=False)  # texto original de cada exclusão
+    indeterminada: bool = False   # "exceto meu apelido": não dá pra saber qual termo saiu
+
+
+_PRONOMES_REFERENCIAIS = frozenset({"meu", "minha", "meus", "minhas", "ele", "ela", "eles", "elas", "dele", "dela",
+                                    "isso", "esse", "essa", "aquele", "aquilo"})
+
+
+def _trecho_ate_virgula(analise: AnaliseLexical, k: int) -> tuple[int, int]:
+    """[início, fim) do trecho de k: limitado por vírgula e pela cláusula (pontuação, "mas")."""
+    tokens = analise.tokens
+    ini = k
+    while ini > 0 and tokens[ini - 1].clausula == tokens[k].clausula and tokens[ini - 1].original != ",":
+        ini -= 1
+    fim = k + 1
+    while fim < len(tokens) and tokens[fim].clausula == tokens[k].clausula and tokens[fim].original != ",":
+        fim += 1
+    return ini, fim
+
+
+def exclusoes(analise: AnaliseLexical) -> Exclusoes:
+    """Exclusões da MENSAGEM INTEIRA (F01.1 r4), em qualquer frase ou cláusula, antes ou depois
+    do pedido. Uma regra só, por posição do marcador de negação/exclusão no seu trecho:
+    - marcador seguido de conteúdo exclui o que vem depois ("exceto Fufu", "mas não o Fufu",
+      ". Não o Fufu.", "nem o Fufu");
+    - marcador no FIM do trecho nega o trecho inteiro ("o Fufu, não", "Fufu também não").
+    O efeito é só tirar autorização; "não lembro o nome, pesquisa X" não exclui X porque o
+    trecho negado ("lembro o nome") não contém X. Referência sem termo ("exceto meu apelido",
+    "mas não o dele") torna a exclusão indeterminada: nada pessoal é autorizado no turno."""
+    if not analise.disponivel or not analise.tokens:
+        return Exclusoes()
+    rec = analise.recursos
+    marcadores = {p[0] for p in _lista(rec, "exclusoes_de_escopo")}
+    referencias = {p[0] for p in _lista(rec, "referencias_indeterminadas")}
+    tokens, trechos, indeterminada = analise.tokens, [], False
+    for k, t in enumerate(tokens):
+        if t.forma not in marcadores:
+            continue
+        ini, fim = _trecho_ate_virgula(analise, k)
+        palavras_depois = [p for x in tokens[k + 1:fim] for p in x.forma.split() if any(c.isalnum() for c in p)]
+        if palavras_depois:
+            a, b = k + 1, fim
+        else:  # marcador no fim: "o Fufu, não" / "Fufu também não"
+            a, b = ini, k
+            if a == b and k > 0 and tokens[k - 1].original == ",":  # ", não" fecha o trecho anterior
+                a, b = _trecho_ate_virgula(analise, k - 2)[0] if k >= 2 else 0, k - 1
+        trecho = analise.trecho(a, b)
+        if not trecho.strip():
+            continue
+        trechos.append(trecho)
+        palavras = {p for x in tokens[a:b] for p in x.forma.split()}
+        # "sem/exceto <nome genérico>" e qualquer pronome/possessivo deixam o alvo indeterminado.
+        genericos = referencias if t.forma not in ("nao", "nem") else _PRONOMES_REFERENCIAIS
+        if palavras & genericos:
+            indeterminada = True
+    return Exclusoes(tuple(trechos), indeterminada)
+
+
+def intencoes_candidatas(analise: AnaliseLexical) -> tuple[IntencaoCandidata, ...]:
+    if not analise.disponivel or not analise.completa or not analise.tokens:
+        return ()
+    tokens = analise.tokens
+    saida: list[IntencaoCandidata] = []
+    for e in analise.de(TipoEvidencia.PEDIDO_BUSCA):
+        fim_clausula = analise.fim_da_clausula(e.inicio)
+        fim_escopo = _fim_do_escopo(analise, e.fim, min(fim_clausula, e.fim + MAX_PALAVRAS_ESCOPO))
+        escopo = analise.trecho(e.fim, fim_escopo)
+        motivos = _impedimentos(analise, e.inicio, e.fim)
+        if not _pedido_atual(analise, e.inicio, e.gatilho):
+            motivos = sorted(set(motivos) | {"sem_pedido_atual"})
+        saida.append(IntencaoCandidata(TipoIntencao.BUSCAR, escopo, tuple(motivos)))
+    leituras = analise.de(TipoEvidencia.PEDIDO_LEITURA)
+    for i, t in enumerate(tokens):
+        if not t.url:
+            continue
+        # Só vale "lê/abre <url>": o verbo vem antes, na mesma cláusula da URL.
+        verbo = next((v for v in reversed(leituras) if v.fim <= i and v.clausula == t.clausula), None)
+        if verbo is None:
+            continue
+        motivos = _impedimentos(analise, verbo.inicio, verbo.fim)
+        if not _pedido_atual(analise, verbo.inicio, verbo.gatilho):  # mesma gramática da busca
+            motivos = sorted(set(motivos) | {"sem_pedido_atual"})
+        saida.append(IntencaoCandidata(TipoIntencao.LER_URL, t.original, tuple(motivos)))
+    return tuple(saida)
+
+[FIM 04-intencao.txt]

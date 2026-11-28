@@ -1,0 +1,5 @@
+corrigido  A1 'pesquisa Fulano e Fufu mas não o Fufu' deixa Fufu sair
+corrigido  A1 'pesquisa Fulano e Fufu. Não o Fufu.' deixa Fufu sair
+corrigido  A1 'pesquisa Fulano e Fufu. O Fufu, não.' deixa Fufu sair
+corrigido  A2 DNS consultado depois de encerrar o turno
+corrigido  A3 GET concluído some do evento quando a extração falha

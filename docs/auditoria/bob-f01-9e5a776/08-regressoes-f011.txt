@@ -1,0 +1,498 @@
+
+[INÍCIO 08-regressoes-f011.txt]
+
+--- tests/test_f011_r5.py L1–138 ---
+"""F01.1 r5 — encerramento técnico: os três bloqueadores do último parecer, como invariantes."""
+import json
+
+import pytest
+
+from athena import ferramentas as fer
+from athena import privacidade as pv, rede
+from athena.cerebro import ChamadaFerramenta, Evento
+from athena.resultado import Desfecho
+
+import sinteticos as s
+from test_portao_rede import net  # noqa: F401
+from test_resultado import _falar, athena  # noqa: F401
+
+REG = s.registro()
+_BUSCAR_REAL = fer._buscar  # a fixture do núcleo troca o transporte por um falso sem admissão
+
+
+def _turno(pedido="oi"):
+    return pv.abrir_turno(pedido, REG)
+
+
+# ═════════ 1. Admissão DNS na própria fronteira ═════════
+@pytest.mark.parametrize("chamada", [
+    lambda: rede.resolver("ge.globo.com", 443),                           # sem contexto
+    lambda: rede.resolver("ge.globo.com", 443, None),
+    lambda: rede.resolver("ge.globo.com", 443, _turno()),                 # turno sem operação/diário
+    lambda: rede.resolver("ge.globo.com", 443, pv.contexto_fechado("x").para_operacao()),
+    lambda: rede.resolver("ge.globo.com", 443, (lambda c: (c.encerrar(), c)[1])(_turno().para_operacao())),
+])
+def test_resolver_direto_nao_chega_ao_dns_sem_operacao_vigente(net, chamada):
+    with pytest.raises((rede.ErroPortao, TypeError)):
+        chamada()
+    assert net.dns == []
+
+
+def test_resolver_com_operacao_vigente_resolve_e_registra(net):
+    op = _turno().para_operacao()
+    assert rede.resolver("ge.globo.com", 443, op)
+    assert net.dns == ["ge.globo.com"] and [e["tipo"] for e in op.efeitos.lista()] == ["dns"]
+
+
+def test_liberar_url_com_contexto_de_turno_nao_resolve(net):
+    r = rede.liberar_url("https://ge.globo.com/x", _turno())
+    assert isinstance(r, rede.Recusa) and r.motivo == "sem_operacao" and net.dns == []
+
+
+# ═════════ 2. Exclusão de parte recusa o identificador composto ═════════
+@pytest.mark.parametrize("pedido,consulta,proibidos", [
+    ("pesquisa Fulano Silva, sem a palavra Fulano", "Fulano Silva placar", ["Fulano", "Silva"]),   # caso do parecer
+    ("pesquisa Fulano Silva Souza, exceto Souza", "Fulano Silva Souza placar", ["Souza"]),
+    ("pesquisa Fulano Silva. Mas não o Fulano.", "Fulano Silva placar", ["Fulano"]),
+    ("pesquisa fufu e o placar, sem Fufu", "fufu@exemplo.com placar", ["fufu"]),                  # apelido dentro de e-mail
+    ("pesquisa Fulaninho, sem Fulano", "Fulano Silva placar", ["Fulano"]),
+])
+def test_parte_excluida_recusa_o_composto(pedido, consulta, proibidos):
+    d = pv.decidir_consulta(consulta, _turno(pedido))
+    saida = d.conteudo if d.permitido else ""
+    assert not any(p.lower() in saida.lower() for p in proibidos) and "placar" in saida
+
+
+def test_exclusao_do_composto_alcanca_as_partes():
+    d = pv.decidir_consulta("Fulano placar", _turno("pesquisa Fulano e o placar, sem Fulano Silva"))
+    assert d.conteudo == "placar"
+
+
+@pytest.mark.parametrize("pedido,consulta", [
+    ("pesquisa Fulano Silva, sem Beltrano", "Fulano Silva"),
+    ("pesquisa Fulano Silva", "Fulano Silva"),
+    ("pesquisa Fulano Silva Souza", "Fulano Silva Souza"),
+])
+def test_composto_sem_exclusao_continua_autorizado(pedido, consulta):
+    assert pv.decidir_consulta(consulta, _turno(pedido)).conteudo == consulta
+
+
+def test_composto_excluido_nao_chega_ao_buscador(net):
+    fer.executar("buscar_web", {"consulta": "Fulano Silva placar"}, _turno("pesquisa Fulano Silva, sem a palavra Fulano"))
+    assert net.ddg and all("Fulano" not in q and "Silva" not in q for q in net.ddg)
+
+
+# ═════════ 3. Cada efeito iniciado contado uma única vez ═════════
+def test_cache_do_turno_marca_reaproveitamento_sem_efeito_novo(athena, net, monkeypatch):
+    monkeypatch.setattr(fer, "_buscar", _BUSCAR_REAL)
+    athena.cerebro.roteiros = [
+        [Evento("ferramentas", [ChamadaFerramenta("buscar_web", {"consulta": "placar"}),
+                                ChamadaFerramenta("buscar_web", {"consulta": "placar"})])],
+        [Evento("texto", "Ok.")],
+    ]
+    monkeypatch.setattr(fer, "LER_AUTOMATICO", 0)
+    eventos = _falar(athena, "oi")
+    desfechos = [e.dado for e in eventos if e.tipo == "desfecho"]
+    assert len(desfechos) == 2 and len(net.ddg) == 1
+    assert desfechos[0].get("efeitos") == {"busca": 1} and "reaproveitado" not in desfechos[0]
+    assert desfechos[1] == {**desfechos[1], "reaproveitado": True, "efeitos": {}, "requisicoes_feitas": 0}
+
+
+def test_soma_dos_efeitos_dos_eventos_bate_com_a_rede(athena, net, monkeypatch):
+    monkeypatch.setattr(fer, "_buscar", _BUSCAR_REAL)
+    monkeypatch.setattr(fer, "LER_AUTOMATICO", 2)
+    athena.cerebro.roteiros = [
+        [Evento("ferramentas", [ChamadaFerramenta("buscar_web", {"consulta": "placar", "tipo": "noticias"}),
+                                ChamadaFerramenta("buscar_web", {"consulta": "placar", "tipo": "noticias"}),
+                                ChamadaFerramenta("ler_pagina", {"url": "https://ge.globo.com/z"})])],
+        [Evento("texto", "Ok.")],
+    ]
+    eventos = _falar(athena, "qual o placar de hoje?")      # + busca automática
+    total = {}
+    for e in eventos:
+        if e.tipo == "desfecho":
+            for tipo, n in (e.dado.get("efeitos") or {}).items():
+                total[tipo] = total.get(tipo, 0) + n
+    assert total == {"busca": len(net.ddg), "dns": len(net.dns), "http": len(net.http)}
+
+
+@pytest.mark.parametrize("chamada", [
+    lambda c: fer._buscar(rede.liberar_consulta("placar", c, "duckduckgo"), "geral", c),
+    lambda c: fer._buscar_tavily(rede.liberar_consulta("placar", c, "tavily"), "geral", c),
+    lambda c: fer._ler_texto("https://ge.globo.com/x", c),
+    lambda c: fer.buscar_web("placar", ctx=c),
+    lambda c: fer.ler_pagina("https://ge.globo.com/x", ctx=c),
+])
+def test_chamada_direta_com_turno_sem_diario_nao_faz_efeito(net, monkeypatch, chamada):
+    monkeypatch.setenv("TAVILY_API_KEY", s.CHAVE_API)
+    try:
+        r = chamada(_turno())
+    except rede.ErroPortao:
+        r = None
+    assert net.tudo() == "", "efeito externo sem diário de operação"
+    if isinstance(r, dict):
+        assert "erro" in r
+
+
+def test_executar_sempre_cria_o_diario_e_conta_uma_vez(net):
+    turno = _turno()
+    r1 = fer.executar("ler_pagina", {"url": "https://ge.globo.com/x"}, turno)
+    r2 = fer.executar("ler_pagina", {"url": "https://ge.globo.com/x"}, turno)
+    assert len(r1.efeitos) + len(r2.efeitos) == len(net.dns) + len(net.http) == 4
+    assert json.dumps(r1.evento())  # serializável, só metadados
+
+
+--- tests/test_portao_rede.py L20–137 ---
+class Rede:
+    """Tudo o que sairia do PC: nomes consultados no DNS, URLs pedidas, corpos da Tavily, consultas do ddgs."""
+
+    def __init__(self):
+        self.dns, self.http, self.tavily, self.ddg = [], [], [], []
+        self.ips = {"localhost": "127.0.0.1", "roteador.lan": "192.168.0.1", "interno.exemplo.com": "10.0.0.5",
+                    "nat64.exemplo.com": "64:ff9b::7f00:1", "mapeado.exemplo.com": "::ffff:127.0.0.1"}
+        self.paginas = {}       # url → (status, headers, corpo)
+        self.tavily_status = 200
+        self.tavily_resultados = [{"title": "t", "url": "https://ge.globo.com/a", "content": "c",
+                                   "published_date": "2026-11-26"}]
+        self.ddg_falha_em = set()
+        self.ddg_backends, self.trust_env = [], []
+        self.gancho = None  # f(tipo, valor): chamado em cada efeito (para simular encerramento/erro no meio)
+        self.trava = threading.Lock()
+
+    def escrever(self, lista, valor):
+        with self.trava:
+            lista.append(valor)
+
+    def tudo(self) -> str:
+        return " | ".join(map(str, self.dns + self.http + self.tavily + self.ddg))
+
+
+@pytest.fixture
+def net(monkeypatch):
+    r = Rede()
+
+    def getaddrinfo(host, *a, **k):
+        r.escrever(r.dns, host)
+        if r.gancho:
+            r.gancho("dns", host)
+        ip = r.ips.get(host, PUBLICO)
+        if ip is None:
+            raise socket.gaierror("não existe")
+        familia = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        return [(familia, socket.SOCK_STREAM, 6, "", (ip, 0))]
+
+    class Resp:
+        def __init__(self, url, status, headers, corpo):
+            self.url, self.status_code, self.headers, self._corpo = httpx.URL(url), status, headers, corpo
+            self.is_redirect = status in (301, 302, 307, 308)
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(f"erro em {self.url}", request=None, response=self)
+
+        def iter_bytes(self):
+            yield self._corpo
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Cliente:
+        def __init__(self, **kw):
+            r.escrever(r.trust_env, ("httpx.Client", kw.get("trust_env", True)))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, metodo, url):
+            assert isinstance(url, str)
+            r.escrever(r.http, url)
+            if r.gancho:
+                r.gancho("http", url)
+            status, headers, corpo = r.paginas.get(url, (200, {"content-type": "text/html"},
+                                                         b"<html><body><article><p>" + b"texto legal " * 40
+                                                         + b"</p></article></body></html>"))
+            return Resp(url, status, headers, corpo)
+
+    class RespTavily:
+        def __init__(self, status, dados):
+            self.status_code, self._dados = status, dados
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError("x", request=httpx.Request("POST", fer.TAVILY_URL), response=self)
+
+        def json(self):
+            return self._dados
+
+    def post(url, json, **kw):
+        r.escrever(r.trust_env, ("httpx.post", kw.get("trust_env", True)))
+        r.escrever(r.tavily, json["query"])
+        if r.gancho:
+            r.gancho("tavily", json)
+        return RespTavily(r.tavily_status, {"results": r.tavily_resultados})
+
+    class DDGS:
+        def __init__(self, **kw):
+            pass
+
+        def _buscar(self, consulta, **kw):
+            r.escrever(r.ddg_backends, kw.get("backend"))
+            r.escrever(r.ddg, consulta)
+            if r.gancho:
+                r.gancho("ddg", consulta)
+            if consulta in r.ddg_falha_em:
+                from ddgs.exceptions import DDGSException
+                raise DDGSException(f"nada para {consulta}")
+            return [{"title": "t", "href": "https://ge.globo.com/b", "body": "b"}]
+
+        text = news = _buscar
+
+    monkeypatch.setattr(rede.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(fer.httpx, "Client", Cliente)
+    monkeypatch.setattr(fer.httpx, "post", post)
+    monkeypatch.setattr("ddgs.DDGS", DDGS)
+    return r
+
+
+@pytest.fixture
+
+
+--- tests/test_portao_rede.py L365–390 ---
+def test_modelo_nao_injeta_contexto_nem_argumento_extra(net):
+    liberal = _ctx("pesquisa Fulano Silva")
+    r = fer.executar("buscar_web", {"consulta": "Fulano Silva placar", "ctx": liberal, "x": 1}, _ctx("oi"))
+    assert r.confirmado and net.ddg == ["placar"]
+
+
+def test_chamadas_concorrentes_usam_cada_uma_o_seu_contexto(net):
+    barreira = threading.Barrier(8)
+    saidas = {}
+
+    def turno(i):
+        pedido = "pesquisa Fulano Silva" if i % 2 else "e o placar?"
+        ctx = _ctx(pedido)
+        barreira.wait()
+        lib = rede.liberar_consulta(f"Fulano Silva placar {i}", ctx, "duckduckgo")
+        saidas[i] = rede.conteudo(lib, ctx)
+
+    threads = [threading.Thread(target=turno, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for i, saida in saidas.items():
+        assert saida == (f"Fulano Silva placar {i}" if i % 2 else f"placar {i}")
+
+
+
+
+--- tests/test_f011_revisao.py L184–225 ---
+@pytest.mark.parametrize("categoria", ["text", "news"])
+def test_ddgs_instalado_com_backend_fixo_usa_so_o_duckduckgo(categoria):
+    """Código instalado do ddgs, sem rede: com backend fixo só o motor DuckDuckGo é montado;
+    com 'auto', vários provedores (o que a liberação não autoriza)."""
+    from ddgs import DDGS
+    motores = DDGS()._get_engines(categoria, "duckduckgo")
+    assert [m.name for m in motores] == ["duckduckgo"]
+    assert all("duckduckgo.com" in m.search_url for m in motores)
+    if categoria == "text":
+        assert len({m.name for m in DDGS()._get_engines(categoria, "auto")}) > 1
+
+
+def test_sem_motor_duckduckgo_a_rota_fecha_em_vez_de_cair_no_auto(net, monkeypatch):
+    import ddgs.engines
+    monkeypatch.setattr(ddgs.engines, "ENGINES", {k: {n: c for n, c in v.items() if n != "duckduckgo"}
+                                                  for k, v in ddgs.engines.ENGINES.items()})
+    r = fer.executar("buscar_web", {"consulta": "placar"}, _ctx())
+    assert r.desfecho == Desfecho.FALHOU and net.ddg == []
+
+
+# ═════════ Achado 6 — liberação copiada, alterada, de outro turno ou de turno encerrado ═════════
+def _liberacao():
+    ctx = _ctx()
+    return rede.liberar_consulta("placar", ctx, "duckduckgo"), ctx
+
+
+@pytest.mark.parametrize("adulterar", [
+    lambda lib, ctx: (copy.copy(lib), ctx),
+    lambda lib, ctx: (copy.deepcopy(lib), ctx),
+    lambda lib, ctx: (dataclasses.replace(lib, texto=f"Fulano Silva {s.CPF}"), ctx),
+    lambda lib, ctx: (object.__setattr__(lib, "texto", f"Fulano {s.CPF}") or lib, ctx),
+    lambda lib, ctx: (object.__setattr__(lib, "destino", "tavily") or lib, ctx),
+    lambda lib, ctx: (lib, _ctx()),                                    # outro turno vigente
+    lambda lib, ctx: (lib, dataclasses.replace(ctx)),                  # contexto forjado com o mesmo id
+    lambda lib, ctx: (lib, ctx.encerrar() or ctx),                     # turno encerrado
+])
+def test_liberacao_adulterada_ou_reaproveitada_nao_serve(net, adulterar):
+    lib, ctx = _liberacao()
+    lib2, ctx2 = adulterar(lib, ctx)
+    with pytest.raises(rede.ErroPortao):
+        fer._buscar(lib2, "geral", ctx2)
+    assert net.ddg == []
+
+
+--- tests/test_f011_r3.py L80–97 ---
+def test_segredo_visto_com_lexico_fora_fica_protegido_e_nao_autoriza(athena, net, lexico_quebra):
+    athena.cerebro.roteiros = [[Evento("texto", f"Anotei a senha {s.SENHA} aqui.")]]
+    eventos = _falar(athena, f"minha senha: {s.SENHA}")
+    assert s.SENHA not in _texto(eventos) and "[segredo:" in _texto(eventos)   # protegido antes da entrega
+    assert any(v.chave == s.SENHA for v in athena.registro.valores)             # conhecido na sessão
+    lexico_quebra["fora"] = False                                                # turno seguinte, recurso de volta
+    ctx = pv.abrir_turno(f"pesquisa {s.SENHA}", athena.registro)
+    assert _sai(f"{s.SENHA} vazou", ctx) == "vazou"
+    assert isinstance(rede.liberar_url(f"https://exemplo.com/?q={s.SENHA}", ctx), rede.Recusa)
+    assert net.tudo() == ""
+
+
+def test_turno_com_lexico_fora_continua_fechado_mesmo_aprendendo(lexico_quebra):
+    reg = REG.aprender(f"senha: {s.SENHA}")
+    ctx = pv.abrir_turno(f"pesquisa Fulano Silva senha: {s.SENHA}", reg)
+    assert not ctx.valido and ctx.permissoes == () and not pv.decidir_consulta("placar", ctx).permitido
+
+
+
+
+--- tests/test_f011_r3.py L154–182 ---
+def test_tentativa_em_andamento_no_encerramento_e_registrada(net):
+    ctx = _ctx()
+    lib = rede.liberar_consulta("placar", ctx, "duckduckgo")
+    with rede.tentativa(lib, ctx):
+        ctx.encerrar()                               # não cancela a que já começou
+    assert ctx.vigencia.em_andamento_no_encerramento == 1 and ctx.vigencia.em_andamento == 0
+    with pytest.raises(rede.ErroPortao):
+        with rede.tentativa(lib, ctx):
+            pass
+
+
+def test_nenhuma_tentativa_comeca_depois_que_encerrar_retorna():
+    for _ in range(50):
+        v, comecou_depois, pronto, encerrou = pv.Vigencia(), [], threading.Event(), [False]
+
+        def tentar():
+            while not pronto.is_set():
+                ja_tinha_encerrado = encerrou[0]       # lido ANTES de tentar
+                if v.iniciar_tentativa():
+                    if ja_tinha_encerrado:
+                        comecou_depois.append(1)       # começou depois de encerrar() retornar: proibido
+                    v.terminar_tentativa()
+
+        t = threading.Thread(target=tentar)
+        t.start()
+        v.encerrar()
+        encerrou[0] = True
+        pronto.set()
+        t.join()
+
+
+--- tests/test_f011_r3.py L236–278 ---
+def _rodada(pedacos, resultados=(), registro=REG, sanitizar=None):
+    f = RetencaoDaRodada(list(resultados), sanitizar or (lambda t: pv.sanitizar_saida(t, registro)))
+    for p in pedacos:
+        f.receber(p)
+    return f.liberar(), f
+
+
+@pytest.mark.parametrize("pedacos,proibidos", [
+    (["Sua senha:", f"\n{s.SENHA}. Guarde bem."], [s.SENHA]),                         # segredo entre frases/linhas
+    (["x" * 595 + " cpf " + s.CPF[:4], s.CPF[4:] + " ok."], [s.CPF]),                   # CPF partido perto de 600
+    (["anota: senha: azul ", "violeta coral", " e pronto"], ["azul", "violeta", "coral"]),  # senha composta em pedaços
+    ([f"a chave é {s.CHAVE_API[:9]}", f"{s.CHAVE_API[9:]} ok."], [s.CHAVE_API]),
+])
+def test_valor_protegido_partido_entre_fragmentos_nao_sai(pedacos, proibidos):
+    saida, _ = _rodada(pedacos)
+    assert not any(p in saida for p in proibidos)
+
+
+def test_segredo_aprendido_partido_entre_frases_nao_sai():
+    reg = REG.aprender("senha: azul violeta coral")
+    saida, _ = _rodada(["Era azul violeta", " coral, lembra?"], registro=reg)
+    assert "azul violeta coral" not in saida
+
+
+def test_conteudo_legitimo_sai_intacto():
+    texto = ("O Flamengo venceu por 3x1 em 27/11/2026, às 21:30. Python 3.12.14 saiu; a RTX 3060 tem 12GB.\n"
+             "Oi, Fulano Silva! Commit dc4c8cd86b44, ISBN 978-85-333-0227-3, protocolo 12345678901.")
+    assert _rodada([texto[:40], texto[40:]])[0] == texto
+
+
+@pytest.mark.parametrize("quebrar", ["sanitizar", "verificar"])
+def test_falha_de_sanitizacao_ou_verificacao_entrega_so_mensagem_segura(monkeypatch, quebrar):
+    if quebrar == "verificar":
+        monkeypatch.setattr(lexico, "analisar", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+        sanitizar = None
+    else:
+        def sanitizar(t):
+            raise pv.ErroPrivacidade("x")
+    saida, f = _rodada([f"cpf {s.CPF} e o resto"], sanitizar=sanitizar)
+    assert saida == MENSAGEM_SEGURA and f.falhou and s.CPF not in saida
+
+
+def test_texto_grande_demais_nao_sai_cru():
+
+
+--- tests/test_f011_r3.py L296–319 ---
+def test_resposta_intermediaria_retida_ate_a_rodada_e_reaproveitada_sanitizada(athena):
+    athena.cerebro.roteiros = [
+        [Evento("texto", f"Vou ver o cpf {s.CPF}. Pesquisei e achei. "),
+         Evento("ferramentas", [ChamadaFerramenta("buscar_web", {"consulta": "placar"})])],
+        [Evento("texto", "Pronto.")],
+    ]
+    eventos = _falar(athena, "e o jogo?")
+    tipos = [e.tipo for e in eventos]
+    primeiro_texto = tipos.index("texto")
+    assert primeiro_texto < tipos.index("ferramenta")                 # rodada 1 sai inteira antes da ferramenta
+    texto = _texto(eventos)
+    assert s.CPF not in texto and "Pesquisei" not in texto and "Pronto." in texto
+    segunda_chamada = athena.cerebro.enviadas[1]                       # o que o modelo recebe na rodada 2
+    anterior = [m["content"] for m in segunda_chamada if m["role"] == "assistant"]
+    assert anterior and all(s.CPF not in c and "Pesquisei" not in c for c in anterior)
+
+
+def test_alegacao_de_leitura_sem_evidencia_retida_no_nucleo(athena):
+    athena.cerebro.roteiros = [[Evento("texto", "Li a matéria inteira. O resto é opinião.")]]
+    eventos = _falar(athena, "o que acha?")
+    assert _texto(eventos) == "O resto é opinião."
+    assert any("leitura" in e.dado for e in eventos if e.tipo == "aviso")
+
+
+
+
+--- tests/test_lexico.py L106–123 ---
+def test_escopo_do_pedido_e_so_o_que_vem_depois_do_verbo():
+    (it,) = _intencoes("Meu nome é Aninha, mas procura a previsão do tempo")
+    assert "Aninha" not in it.escopo and "previsão" in it.escopo
+
+
+def test_leitura_de_url_exige_verbo_na_mesma_clausula():
+    assert [i.tipo for i in _intencoes("lê https://ge.globo.com/a.html pra mim")] == [TipoIntencao.LER_URL]
+    assert _intencoes("https://ge.globo.com/a.html") == ()               # URL solta não é pedido
+    (it,) = _intencoes("não abre https://ge.globo.com/a.html")
+    assert "negacao" in it.impedimentos
+
+
+def test_lexicon_nunca_concede_autorizacao():
+    """A análise só tem evidências. Quem autoriza é o Privacy Core, pelo pior caso."""
+    a = lexico.analisar("pesquisa Fulano Silva")
+    assert not any(hasattr(a, nome) for nome in ("permissao", "permissoes", "autorizado"))
+    ctx = privacidade.abrir_turno(f"pesquisa o cpf {s.CPF}", s.registro())
+    assert privacidade.decidir_consulta(f"cpf {s.CPF}", ctx).conteudo == "cpf"  # pedido não libera restrito
+
+
+--- tests/test_lexico.py L149–157 ---
+def test_sem_recurso_a_rede_fecha_no_turno(monkeypatch):
+    # Divergência registrada (revisão do Codex, R56): antes o conteúdo comum ainda saía sem o
+    # Lexicon. O contrato é fallback SEM rede: o turno fica fechado para ferramentas externas.
+    monkeypatch.setattr(lexico, "carregar_recursos", lambda *a: lexico.RECURSOS_INDISPONIVEIS)
+    ctx = privacidade.abrir_turno("qual a meteorologia de hoje?", s.registro())
+    assert not ctx.valido and ctx.motivo == "lexico_indisponivel"
+    assert not privacidade.decidir_consulta("meteorologia", ctx).permitido
+
+
+
+[FIM 08-regressoes-f011.txt]

@@ -1,0 +1,4 @@
+DEFEITO    I3 origem do fato independente alterada
+DEFEITO    I5 valor entregue após esquecimento confirmado
+DEFEITO    I6/I8 recuperação diz 'concluida' com valor no WAL
+DEFEITO    I7 segredo da origem gravado no valor

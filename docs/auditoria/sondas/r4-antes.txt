@@ -1,0 +1,5 @@
+DEFEITO    A1 'pesquisa Fulano e Fufu mas não o Fufu' deixa Fufu sair
+DEFEITO    A1 'pesquisa Fulano e Fufu. Não o Fufu.' deixa Fufu sair
+DEFEITO    A1 'pesquisa Fulano e Fufu. O Fufu, não.' deixa Fufu sair
+DEFEITO    A2 DNS consultado depois de encerrar o turno
+DEFEITO    A3 GET concluído some do evento quando a extração falha

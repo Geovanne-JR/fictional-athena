@@ -1,0 +1,350 @@
+
+[INÍCIO 03-consentimento.txt]
+
+--- athena/privacidade.py L424–767 ---
+@dataclass(frozen=True)
+class RegistroPrivacidade:
+    valores: frozenset[ValorConhecido] = field(default_factory=frozenset)
+
+    def __repr__(self) -> str:  # nunca imprimir valores
+        return f"RegistroPrivacidade({len(self.valores)} valores)"
+
+    @classmethod
+    def do_perfil(cls, perfil: str, nome_usuario: str = "", segredos: Iterable[str | None] = ()) -> RegistroPrivacidade:
+        valores = {ValorConhecido("termo", t) for t in identificadores_do_perfil(perfil, nome_usuario)}
+        valores |= {ValorConhecido("literal", s, Classe.SEGREDO, "conhecido")
+                    for s in segredos if s and len(s) >= MIN_SEGREDO_CONHECIDO}
+        return cls(frozenset(valores)).aprender(perfil)
+
+    def aprender(self, texto: str) -> RegistroPrivacidade:
+        """Valores protegidos reconhecidos no texto passam a ser conhecidos na sessão (RAM),
+        para pegar a mesma senha/CPF/telefone depois, mesmo sem rótulo ou em outra grafia."""
+        novos = set()
+        for a in reconhecer(texto, None):
+            if not a.chave or a.por_palavras:
+                continue
+            if a.rotulo == "email":
+                novos.add(ValorConhecido("email", a.chave, a.classe, a.rotulo))
+            elif a.classe == Classe.RESTRITO or a.rotulo == "cartao":
+                # Documento guarda a forma alfanumérica: 'AB123456' sem rótulo depois continua protegido.
+                chave = _alfanumerico(a.chave or texto[a.inicio:a.fim])
+                if len(chave) >= MIN_DOCUMENTO_CONHECIDO:
+                    novos.add(ValorConhecido("documento", chave, a.classe, a.rotulo))
+            elif a.classe == Classe.SEGREDO:
+                trecho = texto[a.inicio:a.fim].strip()
+                novos.add(ValorConhecido("literal", trecho, a.classe, a.rotulo))
+                if a.ambiguo and (primeira := trecho.split()[0]) and len(primeira) >= 4:
+                    novos.add(ValorConhecido("literal", primeira, a.classe, a.rotulo))
+            elif a.chave.isdigit():
+                novos.add(ValorConhecido("digitos", a.chave, a.classe, a.rotulo))
+                if a.rotulo == "telefone" and len(a.chave) == 11:
+                    novos.add(ValorConhecido("digitos", a.chave[2:], a.classe, a.rotulo))  # sem DDD
+        return self if novos <= self.valores else RegistroPrivacidade(self.valores | frozenset(novos))
+
+
+# ─────────────────────────────────────────────────────────────
+#  3. Autorização por turno
+# ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Permissao:
+    escopo: str                                     # "consulta" | "url"
+    palavras: str = field(default="", repr=False)   # " palavras do pedido normalizadas "
+    chaves: frozenset[str] = field(default_factory=frozenset, repr=False)
+    url: str = field(default="", repr=False)        # URL como ele escreveu (rede.py canonicaliza)
+
+
+class Vigencia:
+    """Única parte mutável do contexto: o turno acaba (encerrar) ou expira. Depois disso,
+    nem o contexto nem as liberações dele servem para nada.
+
+    Fronteira com o encerramento concorrente (F01.1 r3): uma tentativa externa COMEÇA quando
+    `iniciar_tentativa()` devolve True, sob a mesma trava de `encerrar()`. Depois que
+    `encerrar()` retorna, nenhuma tentativa nova começa. A que já começou segue até o fim
+    (não há cancelamento retroativo) e fica contada em `em_andamento_no_encerramento`."""
+    __slots__ = ("_ativa", "expira", "_trava", "tentativas", "em_andamento", "em_andamento_no_encerramento")
+
+    def __init__(self, segundos: float = VIGENCIA_TURNO_S):
+        self._ativa, self.expira, self._trava = True, time.monotonic() + segundos, threading.Lock()
+        self.tentativas = self.em_andamento = 0
+        self.em_andamento_no_encerramento = None
+
+    @property
+    def ativa(self) -> bool:
+        return self._ativa and time.monotonic() < self.expira
+
+    def iniciar_tentativa(self) -> bool:
+        with self._trava:
+            if not self.ativa:
+                return False
+            self.tentativas += 1
+            self.em_andamento += 1
+            return True
+
+    def terminar_tentativa(self) -> None:
+        with self._trava:
+            self.em_andamento -= 1
+
+    def encerrar(self) -> None:
+        with self._trava:
+            if self._ativa:
+                self.em_andamento_no_encerramento = self.em_andamento
+            self._ativa = False
+
+    def __copy__(self):  # cópia do contexto compartilha a MESMA vigência (encerrar vale para todas)
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+class DiarioDeEfeitos:
+    """Efeitos externos ADMITIDOS numa operação (F01.1 r4), registrados pela própria admissão
+    (rede._admitir), não pela ferramenta: o registro sobrevive a qualquer caminho de retorno,
+    inclusive exceção. Só tipo e estado (dns/busca/http; iniciado/concluido/falhou), sem destino."""
+    __slots__ = ("_itens", "_trava")
+
+    def __init__(self):
+        self._itens: list[dict] = []
+        self._trava = threading.Lock()
+
+    def iniciar(self, tipo: str) -> dict:
+        item = {"tipo": tipo, "estado": "iniciado"}
+        with self._trava:
+            self._itens.append(item)
+        return item
+
+    def terminar(self, item: dict, ok: bool) -> None:
+        with self._trava:
+            item["estado"] = "concluido" if ok else "falhou"
+
+    def lista(self) -> tuple[dict, ...]:
+        with self._trava:
+            return tuple(dict(i) for i in self._itens)
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+@dataclass(frozen=True)
+class ContextoTurno:
+    id: str
+    registro: RegistroPrivacidade = field(repr=False)
+    permissoes: tuple[Permissao, ...] = field(default=(), repr=False)
+    impedimentos: tuple[str, ...] = ()
+    valido: bool = True
+    motivo: str = ""
+    vigencia: Vigencia = field(default_factory=Vigencia, repr=False, compare=False)
+    excluidos: frozenset[str] = field(default_factory=frozenset, repr=False)  # chaves excluídas explicitamente
+    excluidos_palavras: str = field(default="", repr=False)                    # " palavras excluídas "
+    efeitos: DiarioDeEfeitos | None = field(default=None, repr=False, compare=False)
+
+    def para_operacao(self) -> ContextoTurno:
+        """Mesmo turno (mesma vigência, permissões e id), com diário de efeitos próprio."""
+        return dataclasses.replace(self, efeitos=DiarioDeEfeitos())
+
+    def excluido(self, achado: Achado) -> bool:
+        """Exclusão explícita prevalece: mesma chave de equivalência ou mesmo termo por palavras,
+        em QUALQUER parte do identificador (fundido ou não)."""
+        termos = {w for w in self.excluidos_palavras.split() if len(w) >= 3}
+        for chave, por_palavras in achado.todas_as_partes():
+            if chave and chave in self.excluidos:
+                return True
+            if por_palavras and self.excluidos_palavras and f" {chave} " in self.excluidos_palavras:
+                return True
+            # Parte excluída que integra o composto ("Fulano Silva Souza", exceto "Souza"): não dá
+            # pra separar com segurança, então o composto inteiro fica de fora.
+            if por_palavras and termos & set(chave.split()):
+                return True
+        return False
+
+    @property
+    def vigente(self) -> bool:
+        return self.valido and self.vigencia.ativa
+
+    def encerrar(self) -> None:
+        self.vigencia.encerrar()
+
+    def permite(self, escopo: str, achado: Achado) -> bool:
+        if not self.vigente or achado.classe != Classe.PESSOAL:
+            return False  # restrito e segredo não se autorizam
+        if self.excluido(achado):
+            return False
+        for p in self.permissoes:
+            if p.escopo != escopo:
+                continue
+            if achado.chave and achado.chave in p.chaves:
+                return True
+            if achado.por_palavras and f" {achado.chave} " in p.palavras:
+                return True
+        return False
+
+    def urls_pedidas(self) -> tuple[str, ...]:
+        return tuple(p.url for p in self.permissoes if p.escopo == "url" and self.vigente)
+
+
+def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None) -> ContextoTurno:
+    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo)
+
+
+def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTurno:
+    """Contexto imutável do turno. Qualquer falha devolve contexto FECHADO."""
+    if not isinstance(registro, RegistroPrivacidade):
+        return contexto_fechado("registro_indisponivel")
+    try:
+        registro = registro.aprender(texto)
+        analise = lexico.analisar(texto)
+        impedimentos: list[str] = []
+        if not analise.disponivel:
+            # R56: sem vocabulário obrigatório, a conversa local segue, mas nada sai neste turno.
+            return contexto_fechado("lexico_indisponivel", registro)
+        if not analise.completa:
+            impedimentos.append("mensagem_longa_demais")
+        excl = roteador.exclusoes(analise)
+        excluidos: set[str] = set()
+        palavras_excluidas: list[str] = []
+        for trecho in excl.trechos:
+            excluidos |= {c for a in reconhecer(trecho, registro) for c, _ in a.todas_as_partes() if c}
+            palavras_excluidas.append(" ".join(_PALAVRA.findall(lexico.dobrar(trecho))))
+        permissoes: list[Permissao] = []
+        for it in roteador.intencoes_candidatas(analise):
+            if not it.inequivoca:
+                impedimentos.extend(it.impedimentos)
+                continue
+            if it.tipo == roteador.TipoIntencao.BUSCAR:
+                achados = reconhecer(it.escopo, registro)
+                if any(a.classe != Classe.PESSOAL for a in achados):
+                    impedimentos.append("restrito_nao_autorizavel")
+                palavras = " ".join(_PALAVRA.findall(lexico.dobrar(it.escopo)))
+                chaves = frozenset(a.chave for a in achados if a.classe == Classe.PESSOAL and a.chave)
+                permissoes.append(Permissao("consulta", f" {palavras} ", chaves))
+            elif it.tipo == roteador.TipoIntencao.LER_URL:
+                permissoes.append(Permissao("url", url=it.escopo))
+        if excl.indeterminada:
+            # "exceto meu apelido": não dá pra saber o escopo com segurança, então nada pessoal é autorizado.
+            permissoes, impedimentos = [], [*impedimentos, "exclusao_indeterminada"]
+        return ContextoTurno(secrets.token_hex(4), registro, tuple(permissoes), tuple(sorted(set(impedimentos))),
+                             excluidos=frozenset(excluidos),
+                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "")
+    except Exception:  # noqa: BLE001 — qualquer falha aqui fecha, nunca abre
+        return contexto_fechado("classificacao_falhou", registro)
+
+
+# ─────────────────────────────────────────────────────────────
+#  4. Decisão
+# ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Decisao:
+    permitido: bool
+    conteudo: str = field(default="", repr=False)  # o que pode sair (consulta já sem os dados)
+    removidos: tuple[str, ...] = ()                # rótulos, nunca valores
+    motivo: str = ""
+
+
+def _contexto_utilizavel(ctx: object) -> Decisao | None:
+    if not isinstance(ctx, ContextoTurno):
+        return Decisao(False, motivo="sem_contexto")
+    if not ctx.valido:
+        return Decisao(False, motivo=ctx.motivo or "protecao_indisponivel")
+    if not ctx.vigente:
+        return Decisao(False, motivo="turno_encerrado")
+    return None
+
+
+def _apagar(texto: str, achados: Iterable[Achado], marcar: bool = False) -> str:
+    for a in sorted(achados, key=lambda a: a.inicio, reverse=True):
+        texto = texto[:a.inicio] + (a.marcador if marcar else " ") + texto[a.fim:]
+    return texto
+
+
+def decidir_consulta(consulta: object, ctx: object) -> Decisao:
+    if (recusa := _contexto_utilizavel(ctx)) is not None:
+        return recusa
+    if not isinstance(consulta, str) or not consulta.strip():
+        return Decisao(False, motivo="consulta_invalida")
+    if len(consulta) > MAX_CONSULTA:
+        return Decisao(False, motivo="consulta_grande_demais")
+    try:
+        achados = reconhecer(consulta, ctx.registro)
+    except Exception:  # noqa: BLE001
+        return Decisao(False, motivo="classificacao_falhou")
+    tirar = [a for a in achados if not ctx.permite("consulta", a)]
+    if any(a.ambiguo for a in tirar):  # não se sabe onde o segredo acaba: não sai nada
+        return Decisao(False, "", rotulos(tirar), "segredo_de_extensao_ambigua")
+    texto = " ".join(_apagar(consulta, tirar).split())
+    if not any(c.isalnum() for c in texto):
+        return Decisao(False, "", rotulos(tirar), "so_dados_protegidos")
+    return Decisao(True, texto, rotulos(tirar), "liberada_com_remocao" if tirar else "liberada")
+
+
+def _vistas_de_url(url: str) -> set[str]:
+    """A URL como o servidor vai entender: decodificada (até 2 vezes), '+' como espaço
+    e host em Unicode. 'cpf%3D529...' ou 'fulano%2Dsilva' não escapam."""
+    vistas = {url, unquote(url), unquote(unquote(url)), unquote_plus(url)}
+    host = re.match(r"^[a-z]+://([^/?#:]+)", url, re.I)
+    if host and "xn--" in host.group(1).lower():
+        try:
+            vistas.add(host.group(1).encode("ascii").decode("idna"))
+        except UnicodeError:
+            vistas.add("xn--")  # não deu pra decodificar: a verificação segue com o resto
+    return vistas
+
+
+def decidir_url(url_canonica: str, ctx: object, *, pedida: bool = False) -> Decisao:
+    """URL não se edita: ou sai inteira, ou não sai. `pedida` = é exatamente a URL que
+    ele mandou ler neste turno (rede.py compara as formas canônicas)."""
+    if (recusa := _contexto_utilizavel(ctx)) is not None:
+        return recusa
+    if not isinstance(url_canonica, str) or not url_canonica:
+        return Decisao(False, motivo="url_invalida")
+    try:
+        achados = [a for v in _vistas_de_url(url_canonica) for a in reconhecer(v, ctx.registro)]
+    except Exception:  # noqa: BLE001
+        return Decisao(False, motivo="classificacao_falhou")
+    graves = [a for a in achados if a.classe != Classe.PESSOAL]
+    if graves:
+        return Decisao(False, "", rotulos(graves), "url_com_dado_restrito")
+    if any(ctx.excluido(a) for a in achados):  # exclusão explícita vence até a URL pedida
+        return Decisao(False, "", rotulos(achados), "url_com_dado_excluido")
+    if achados and not pedida:  # sobrou só dado pessoal: sai apenas se ele pediu esta URL
+        return Decisao(False, "", rotulos(achados), "url_com_dado_pessoal")
+    return Decisao(True, url_canonica, (), "liberada")
+
+
+def sanitizar(texto: object, fonte: RegistroPrivacidade | ContextoTurno | None = None) -> str:
+    """Troca valores protegidos por marcadores tipados ([restrito:cpf], [pessoal:email]).
+    Para mensagens de erro, eventos, logs e diário. Com um ContextoTurno, o que ele
+    pediu para buscar naquele turno continua visível (é o que de fato saiu)."""
+    if not isinstance(texto, str):
+        texto = str(texto)
+    ctx = fonte if isinstance(fonte, ContextoTurno) else None
+    registro = ctx.registro if ctx else fonte if isinstance(fonte, RegistroPrivacidade) else None
+    try:
+        achados = reconhecer(texto, registro)
+    except Exception:  # noqa: BLE001
+        return "[conteúdo omitido: proteção indisponível]"
+    tirar = [a for a in achados if not (ctx and ctx.permite("consulta", a))]
+    return _apagar(texto, tirar, marcar=True)
+
+
+def sanitizar_saida(texto: str, registro: RegistroPrivacidade | None) -> str:
+    """Texto da resposta antes de ir para a interface: mascara RESTRITO e SEGREDO reconhecidos.
+    Dado PESSOAL não (ela chama o Gegê pelo nome); proteção de contato na saída é F01.2.
+    Falha LEVANTA ErroPrivacidade: quem entrega decide a mensagem segura (nunca o texto cru)."""
+    achados = reconhecer(texto, registro)  # ErroPrivacidade sobe
+    return _apagar(texto, [a for a in achados if a.classe != Classe.PESSOAL], marcar=True)
+
+
+def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | ContextoTurno | None) -> dict:
+    """Argumentos de ferramenta para eventos/interfaces: só textos curtos e sanitizados."""
+    if not isinstance(argumentos, dict):
+        return {}
+    saida = {}
+    for k, v in list(argumentos.items())[:10]:
+        chave = re.sub(r"[^\w]", "", str(k))[:40] or "_"
+        saida[chave] = sanitizar(v if isinstance(v, str) else str(v), fonte)[:300]
+    return saida
+
+[FIM 03-consentimento.txt]

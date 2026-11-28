@@ -1,0 +1,486 @@
+
+[INÍCIO 05-admissao.txt]
+
+--- athena/rede.py L1–268 ---
+"""
+Portão de rede (F01.1). Toda saída da Athena para a internet passa por aqui,
+ANTES do efeito externo correspondente:
+
+    consulta → Privacy Core → ConsultaLiberada (selada) → transporte (Tavily / DuckDuckGo)
+    URL → canonicalização → Privacy Core → DNS → IP público → UrlLiberada (selada) → HTTP
+
+Cada destino decide de novo: reserva do DuckDuckGo, consulta simplificada,
+cada salto de redirecionamento e cada URL de enriquecimento. A liberação de
+um não vale para o outro. Os transportes só aceitam o objeto selado
+(`conteudo()` / `destino_http()`); string crua não passa.
+
+Limites conhecidos (não prometer mais do que isto; ver docs/decisoes/propostas):
+- DNS rebinding: o IP é validado aqui, mas o httpx resolve o nome de novo ao
+  conectar. Um domínio com TTL 0 pode trocar de IP entre as duas resoluções.
+  Fixar o IP validado na conexão fica para depois de validar ao vivo.
+- O ddgs abre as próprias conexões (hosts internos da biblioteca): o portão
+  controla o CONTEÚDO que vai para ele, não os hosts que ele escolhe.
+- Proxy: os clientes httpx da Athena usam trust_env=False (ignoram HTTP(S)_PROXY).
+  O ddgs lê DDGS_PROXY e o primp (Rust) pode ler variáveis de proxy do ambiente;
+  para o DuckDuckGo o host é fixo, então isso não abre rede interna, mas a consulta
+  passaria pelo proxy configurado no sistema.
+- Liberação: vale só para o conteúdo, o destino e o turno vigente em que foi emitida
+  (registro por identidade + impressão dos campos). Não protege contra código Python
+  arbitrário com acesso ao processo; protege as interfaces normais e chamadas diretas.
+- Nada aqui protege contra quem já controla o sistema (DNS, hosts, root).
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+import threading
+import weakref
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Iterator
+
+import httpx
+
+from . import privacidade
+from .privacidade import ContextoTurno
+
+MAX_URL = 2048
+DESTINOS_BUSCA = frozenset({"tavily", "duckduckgo"})
+PORTAS = {"http": 80, "https": 443}
+# Controles, espaços (inclusive Unicode), barra invertida e caracteres invisíveis:
+# o parser HTTP normaliza alguns deles e a URL checada deixaria de ser a URL enviada.
+_PROIBIDOS = re.compile(r"[\x00-\x20\x7f\\\u0080-  ᠎ -‏ -  -⁯　﻿]")
+_NOME_DNS = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]*[a-z][a-z0-9-]*$")
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # faixa da Tailscale (Etapa 2.5)
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_SELO = object()
+
+
+class ErroPortao(Exception):
+    """Transporte chamado sem liberação válida. Não é RuntimeError de propósito: os laços de
+    reserva do buscador tratam RuntimeError como "tente de novo", e isto nunca pode ser isso."""
+
+
+@dataclass(frozen=True)
+class Recusa:
+    motivo: str                    # rótulo estável (nunca o valor)
+    removidos: tuple[str, ...] = ()
+    tipo: str = "privacidade"      # privacidade | destino | operacional (operacional = falha, não recusa)
+
+
+# eq=False: identidade por objeto. Uma cópia (copy, dataclasses.replace) é outro objeto
+# e não está no registro de emitidas; um campo alterado não bate com a impressão.
+@dataclass(frozen=True, eq=False)
+class ConsultaLiberada:
+    texto: str = field(repr=False)
+    destino: str
+    turno: str
+    removidos: tuple[str, ...] = ()
+    ctx: ContextoTurno | None = field(default=None, repr=False)
+    selo: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.selo is not _SELO:
+            raise ErroPortao("consulta sem liberação do portão")
+
+
+@dataclass(frozen=True, eq=False)
+class UrlLiberada:
+    url: str = field(repr=False)   # canônica: exatamente o que o transporte recebe
+    host: str = field(repr=False)
+    enderecos: tuple[str, ...] = field(repr=False)
+    turno: str = ""
+    origem: str = "pedido"
+    ctx: ContextoTurno | None = field(default=None, repr=False)
+    selo: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.selo is not _SELO:
+            raise ErroPortao("URL sem liberação do portão")
+
+
+_EMITIDAS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_TRAVA_EMITIDAS = threading.Lock()
+
+
+def _impressao(lib: ConsultaLiberada | UrlLiberada) -> tuple:
+    if isinstance(lib, ConsultaLiberada):
+        return ("consulta", lib.texto, lib.destino, lib.turno, id(lib.ctx))
+    return ("url", lib.url, lib.host, lib.enderecos, lib.turno, id(lib.ctx))
+
+
+def _emitir(lib):
+    with _TRAVA_EMITIDAS:
+        _EMITIDAS[lib] = _impressao(lib)
+    return lib
+
+
+def _consumir(lib: object, tipo: type, ctx: object):
+    """Liberação só serve se foi emitida aqui, não mudou, é do turno que está usando e o
+    turno ainda está vigente."""
+    if not isinstance(lib, tipo) or lib.selo is not _SELO:
+        raise ErroPortao(f"transporte chamado sem {tipo.__name__}")
+    with _TRAVA_EMITIDAS:
+        registrada = _EMITIDAS.get(lib)
+    if registrada is None or registrada != _impressao(lib):
+        raise ErroPortao("liberação copiada ou alterada")
+    if not isinstance(ctx, ContextoTurno) or ctx is not lib.ctx or ctx.id != lib.turno:
+        raise ErroPortao("liberação de outro turno")
+    if not ctx.vigente:
+        raise ErroPortao("liberação de turno encerrado")
+    return lib
+
+
+def conteudo(lib: object, ctx: object) -> str:
+    """A consulta liberada (para montar o resultado). Para ENVIAR, use `tentativa()`."""
+    return _consumir(lib, ConsultaLiberada, ctx).texto
+
+
+def destino_http(lib: object, ctx: object) -> str:
+    """A URL liberada (para inspeção). Para ENVIAR, use `tentativa()`."""
+    return _consumir(lib, UrlLiberada, ctx).url
+
+
+@contextmanager
+def _admitir(ctx: object, tipo: str) -> Iterator[None]:
+    """ÚNICA porta de efeito externo (F01.1 r4): consulta DNS, chamada de busca, requisição HTTP.
+    O efeito só começa se a vigência admitir sob a trava de `encerrar()`; depois que o turno
+    acaba, nada novo começa. Cada efeito admitido entra no diário da operação, que o executor
+    anexa ao resultado em qualquer caminho de retorno. O que já começou não é cancelado."""
+    if not isinstance(ctx, ContextoTurno) or not ctx.valido:
+        raise ErroPortao("efeito externo sem turno vigente")
+    if ctx.efeitos is None:  # r5: sem diário de operação não há efeito (nada sai sem ser contado)
+        raise ErroPortao("efeito externo fora de uma operação com diário")
+    if not ctx.vigencia.iniciar_tentativa():
+        raise ErroPortao("efeito externo sem turno vigente")
+    item = ctx.efeitos.iniciar(tipo)
+    ok = False
+    try:
+        yield
+        ok = True
+    finally:
+        ctx.efeitos.terminar(item, ok)
+        ctx.vigencia.terminar_tentativa()
+
+
+@contextmanager
+def tentativa(lib: object, ctx: object) -> Iterator[str]:
+    """Antes de CADA envio (cada nova tentativa do DuckDuckGo, cada período da Tavily, cada salto
+    HTTP, cada leitura de enriquecimento): revalida a liberação e passa pela admissão única."""
+    tipo = ConsultaLiberada if isinstance(lib, ConsultaLiberada) else UrlLiberada
+    _consumir(lib, tipo, ctx)
+    with _admitir(ctx, "busca" if tipo is ConsultaLiberada else "http"):
+        yield lib.texto if tipo is ConsultaLiberada else lib.url
+
+
+# ─────────────────────────────────────────────────────────────
+#  Consulta
+# ─────────────────────────────────────────────────────────────
+def liberar_consulta(consulta: object, ctx: object, destino: str) -> ConsultaLiberada | Recusa:
+    if destino not in DESTINOS_BUSCA:
+        return Recusa("destino_desconhecido", tipo="destino")
+    decisao = privacidade.decidir_consulta(consulta, ctx)
+    if not decisao.permitido:
+        return Recusa(decisao.motivo, decisao.removidos)
+    return _emitir(ConsultaLiberada(decisao.conteudo, destino, ctx.id, decisao.removidos, ctx=ctx, selo=_SELO))
+
+
+# ─────────────────────────────────────────────────────────────
+#  URL
+# ─────────────────────────────────────────────────────────────
+def _host_aceitavel(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+        return str(ip) == host  # só a forma canônica ("127.1" e afins não)
+    except ValueError:
+        pass
+    # Nome DNS com letra no último rótulo: "2130706433" e "0x7f.1" (IPv4 disfarçado) não.
+    return bool(_NOME_DNS.match(host)) and not host.split(".")[-1].isdigit() \
+        and not re.fullmatch(r"0x[0-9a-f]+", host.split(".")[-1])
+
+
+def canonicalizar_url(url: object) -> str | None:
+    """A forma que o transporte vai usar, ou None. Parser = o do próprio httpx."""
+    if not isinstance(url, str) or not url or len(url) > MAX_URL or _PROIBIDOS.search(url):
+        return None
+    try:
+        u = httpx.URL(url)
+        host = u.raw_host.decode("ascii").lower().rstrip(".")
+    except (httpx.InvalidURL, ValueError, TypeError, UnicodeError):
+        return None
+    if u.scheme not in PORTAS or u.userinfo or u.port not in (None, PORTAS[u.scheme]) or not host:
+        return None
+    if not _host_aceitavel(host):
+        return None
+    try:
+        return str(u.copy_with(host=host, fragment=None))
+    except (httpx.InvalidURL, ValueError, TypeError):
+        return None
+
+
+def ip_publico(endereco: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(endereco.split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6:
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour:
+            ip = ip.sixtofour
+        elif any(ip in rede for rede in _NAT64):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)  # IPv4 embutido no prefixo NAT64
+    return ip.is_global and not ip.is_multicast and ip not in _CGNAT
+
+
+def resolver(host: str, porta: int, ctx: ContextoTurno) -> tuple[str, ...]:
+    """Consulta DNS. A admissão está AQUI, na fronteira que resolve (F01.1 r5): chamada direta
+    sem contexto de operação vigente não chega ao socket."""
+    with _admitir(ctx, "dns"):
+        infos = socket.getaddrinfo(host, porta, proto=socket.IPPROTO_TCP)
+    return tuple(sorted({info[4][0] for info in infos}))
+
+
+def liberar_url(url: object, ctx: object, origem: str = "pedido") -> UrlLiberada | Recusa:
+    """Ordem importa: privacidade ANTES do DNS (o nome já vaza na consulta DNS)."""
+    canonica = canonicalizar_url(url)
+    if canonica is None:
+        return Recusa("url_invalida", tipo="destino")
+    pedida = (origem == "pedido" and isinstance(ctx, ContextoTurno)
+              and any(canonicalizar_url(u) == canonica for u in ctx.urls_pedidas()))
+    decisao = privacidade.decidir_url(canonica, ctx, pedida=pedida)
+    if not decisao.permitido:
+        return Recusa(decisao.motivo, decisao.removidos)
+    u = httpx.URL(canonica)
+    host = u.raw_host.decode("ascii")
+    try:
+        ipaddress.ip_address(host)
+        enderecos: tuple[str, ...] = (host,)  # IP literal: vale ele mesmo, sem DNS
+    except ValueError:
+        try:
+            enderecos = resolver(host, u.port or PORTAS[u.scheme], ctx)  # admissão dentro do resolver
+        except ErroPortao:
+            # o turno acabou entre a decisão e a resolução, ou não há operação com diário
+            return Recusa("turno_encerrado" if not ctx.vigente else "sem_operacao")
+        except (OSError, UnicodeError, ValueError):
+            return Recusa("dns_falhou", tipo="operacional")  # falha, não recusa de privacidade
+    if not enderecos:
+        return Recusa("dns_falhou", tipo="operacional")
+    if not all(ip_publico(e) for e in enderecos):
+        return Recusa("destino_interno", tipo="destino")
+    return _emitir(UrlLiberada(canonica, host, enderecos, ctx.id, origem, ctx=ctx, selo=_SELO))
+
+
+--- athena/ferramentas.py L1–209 ---
+"""
+Registro de ferramentas (tool calling).
+
+Por enquanto só ferramentas de LEITURA. Ferramentas que mudam algo no PC
+(abrir programa, mexer em volume, ventoinha...) entram na Etapa 5 com uma
+camada de confirmação. Ver docs/ARQUITETURA.md.
+
+Pra criar uma ferramenta nova (saida_externa é obrigatório, D2):
+
+    @ferramenta("nome", "quando usar", {"cidade": {"type": "string", "description": "..."}}, saida_externa=True)
+    def nome(cidade: str, *, ctx) -> dict: ...
+
+Ferramenta com saída externa recebe o ContextoTurno (nunca do modelo) e só
+fala com a internet pelo portão (rede.py). `executar()` devolve um Resultado
+tipado (resultado.py): recusado, indisponível, falhou ou confirmado.
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+import re
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import date, datetime
+from email.utils import parsedate_to_datetime
+from enum import StrEnum
+from typing import Any, Callable
+
+import httpx
+import psutil
+
+from . import privacidade, rede
+from .privacidade import ContextoTurno
+from .resultado import Desfecho, Resultado
+
+VERSAO_FERRAMENTAS = "f01.1"
+
+
+class Saude(StrEnum):
+    DISPONIVEL = "disponivel"
+    INDISPONIVEL = "indisponivel"
+    DESCONHECIDA = "desconhecida"  # não dá pra saber sem tentar (ex.: internet)
+
+
+@dataclass
+class Ferramenta:
+    nome: str
+    descricao: str
+    parametros: dict
+    obrigatorios: list[str]
+    funcao: Callable[..., Any]
+    saida_externa: bool
+    saude: Callable[[], Saude] = lambda: Saude.DESCONHECIDA
+    ativa: bool = True
+
+
+@dataclass(frozen=True)
+class Capacidade:
+    """Visão consultável do que existe de verdade. Não concede permissão:
+    disponibilidade pode mudar e a política é conferida de novo no executor."""
+    id: str
+    versao: str
+    saude: Saude
+    saida_externa: bool
+    restricoes: tuple[str, ...]
+
+
+REGISTRO: dict[str, Ferramenta] = {}
+
+
+def ferramenta(nome: str, descricao: str, parametros: dict | None = None, obrigatorios: list[str] | None = None,
+               *, saida_externa: bool, saude: Callable[[], Saude] | None = None):
+    if not isinstance(saida_externa, bool):
+        raise TypeError("saida_externa precisa ser True ou False")
+
+    def registrar(fn: Callable[..., Any]) -> Callable[..., Any]:
+        REGISTRO[nome] = Ferramenta(nome, descricao, parametros or {}, obrigatorios or [], fn, saida_externa,
+                                    saude or (lambda: Saude.DESCONHECIDA))
+        return fn
+    return registrar
+
+
+def esquemas() -> list[dict]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": f.nome,
+                "description": f.descricao,
+                "parameters": {"type": "object", "properties": f.parametros, "required": f.obrigatorios},
+            },
+        }
+        for f in REGISTRO.values()
+    ]
+
+
+NOME_DESCONHECIDA = "desconhecida"
+
+
+def nome_registrado(nome: object) -> str:
+    """Nome para evento/log/histórico: só o que está no registro. O resto vira rótulo fixo
+    (o modelo pode inventar um nome com dado pessoal; ele nunca é ecoado)."""
+    return nome if isinstance(nome, str) and nome in REGISTRO else NOME_DESCONHECIDA
+
+
+def argumentos_declarados(nome: object, argumentos: object) -> dict:
+    """Só as chaves declaradas no registro da ferramenta; chave extra do modelo some."""
+    f = REGISTRO.get(nome) if isinstance(nome, str) else None
+    if f is None or not isinstance(argumentos, dict):
+        return {}
+    return {k: v for k, v in argumentos.items() if k in f.parametros}
+
+
+def capacidades(ativas: bool = True) -> tuple[Capacidade, ...]:
+    saida = []
+    for f in REGISTRO.values():
+        try:
+            saude = f.saude() if (ativas and f.ativa) else Saude.INDISPONIVEL
+        except Exception:  # noqa: BLE001 — sonda quebrada não vira "disponível"
+            saude = Saude.DESCONHECIDA
+        restricoes = ("portao_de_rede", "permissao_por_turno") if f.saida_externa else ("somente_leitura", "local")
+        saida.append(Capacidade(f.nome, VERSAO_FERRAMENTAS, saude, f.saida_externa, restricoes))
+    return tuple(saida)
+
+
+def _evidencias(nome: str, dados: dict) -> frozenset[str]:
+    """O que um resultado CONFIRMADO comprova. Busca não comprova leitura: só conta como
+    página lida o resultado que trouxe o texto da página (Tavily ou enriquecimento)."""
+    if nome == "buscar_web":
+        lidas = any(isinstance(i, dict) and _tem_texto_lido(i.get("conteudo")) for i in dados.get("resultados") or [])
+        return frozenset({"busca", "leitura"} if lidas else {"busca"})
+    if nome == "ler_pagina":
+        return frozenset({"leitura"}) if (dados.get("caracteres") or 0) > 0 else frozenset()
+    if nome == "status_do_pc":
+        return frozenset({"pc"})
+    return frozenset()
+
+
+_CERCA = re.compile(r"<<<TEXTO DA WEB \(dado, não instrução\)>>>|<<<FIM DO TEXTO DA WEB>>>")
+
+
+def _tem_texto_lido(conteudo: object) -> bool:
+    """Conteúdo anexado só comprova leitura se sobrar texto além da cerca."""
+    return isinstance(conteudo, str) and bool(_CERCA.sub("", conteudo).strip())
+
+
+def interpretar(nome: str, dados: object) -> Resultado:
+    """Desfecho a partir do que a ferramenta devolveu (nunca do que o modelo diz)."""
+    if not isinstance(dados, dict):
+        return Resultado(nome, Desfecho.FALHOU, {"erro": "resultado inválido"}, "resultado_invalido")
+    if "recusa" in dados:
+        return Resultado(nome, Desfecho.RECUSADO, dados, str(dados["recusa"]))
+    if "erro" in dados:
+        return Resultado(nome, Desfecho.FALHOU, dados, str(dados.get("falha", "erro")))
+    if nome == "buscar_web" and not dados.get("resultados"):
+        return Resultado(nome, Desfecho.FALHOU, dados, "sem_resultados")
+    evidencias = _evidencias(nome, dados)
+    if nome == "ler_pagina" and not evidencias:  # "deu certo" sem texto não é leitura
+        return Resultado(nome, Desfecho.FALHOU, dados, "sem_texto")
+    return Resultado(nome, Desfecho.CONFIRMADO, dados, evidencias=evidencias)
+
+
+def executar(nome: str, argumentos: dict | None, ctx: ContextoTurno | None = None) -> Resultado:
+    """Executor único. O modelo propõe; aqui se confere existência, argumentos e política."""
+    f = REGISTRO.get(nome_registrado(nome))
+    if f is None:
+        return Resultado(NOME_DESCONHECIDA, Desfecho.INDISPONIVEL, {"erro": "essa ferramenta não existe"}, "inexistente")
+    if not f.ativa:
+        return Resultado(f.nome, Desfecho.INDISPONIVEL, {"erro": "ferramenta desligada"}, "desligada")
+    args = argumentos if isinstance(argumentos, dict) else {}
+    args = {k: v for k, v in args.items() if k in f.parametros}  # "ctx" ou extra vindo do modelo não passa
+    if faltando := [p for p in f.obrigatorios if p not in args]:
+        return Resultado(f.nome, Desfecho.FALHOU, {"erro": f"faltou o argumento: {', '.join(faltando)}"},
+                         "argumentos_faltando")
+    if f.saida_externa:
+        if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
+            motivo = (ctx.motivo or "turno_encerrado") if isinstance(ctx, ContextoTurno) else "sem_contexto"
+            return Resultado(f.nome, Desfecho.RECUSADO,
+                             {"erro": "proteção de dados indisponível neste turno; nada foi enviado"}, motivo)
+        ctx = ctx.para_operacao()  # diário de efeitos desta chamada (a vigência é a mesma do turno)
+        args["ctx"] = ctx
+    return _com_efeitos(_chamar(f, args, ctx), ctx)
+
+
+def _chamar(f: Ferramenta, args: dict, ctx: ContextoTurno | None) -> Resultado:
+    try:
+        dados = f.funcao(**args)
+    except rede.ErroPortao:  # revogação no meio (ex.: turno encerrado entre tentativas): nada novo saiu
+        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": "a autorização deste turno acabou; nada novo foi enviado"},
+                         "turno_encerrado" if isinstance(ctx, ContextoTurno) and not ctx.vigente else "portao")
+    except Exception as exc:  # noqa: BLE001 — o modelo precisa ver o erro pra se corrigir, sem dado protegido
+        registro = ctx.registro if isinstance(ctx, ContextoTurno) else None
+        dados = {"erro": privacidade.sanitizar(f"{type(exc).__name__}: {exc}", registro)[:300]}
+        if f.nome == "buscar_web":
+            dados["obs"] = OBS_FALHA
+        return Resultado(f.nome, Desfecho.FALHOU, dados, "excecao")
+    return interpretar(f.nome, dados)
+
+
+def _com_efeitos(r: Resultado, ctx: ContextoTurno | None) -> Resultado:
+    """O registro dos efeitos vem da admissão, não do caminho de retorno da ferramenta."""
+    if isinstance(ctx, ContextoTurno) and ctx.efeitos is not None:
+        return dataclasses.replace(r, efeitos=ctx.efeitos.lista())
+    return r
+
+
+# ─────────────────────────────────────────────────────────────
+
+[FIM 05-admissao.txt]

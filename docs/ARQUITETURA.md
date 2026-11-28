@@ -9,8 +9,13 @@
  athena/nucleo.py  ── Athena.responder()
    ├─ estado.py       motor emocional (perceber → decair → descrever)
    ├─ prompt.py       system estático + bloco [contexto] + anti-repetição
-   ├─ memoria.py      janela por tokens + diário jsonl
-   ├─ ferramentas.py  registro de tools (tool calling)
+   ├─ memoria.py      janela por tokens + diário jsonl (v1 desligado por padrão)
+   ├─ persistencia.py SQLite canônico (F01.2: fatos, origens, tombstones HMAC, pendências; ainda não ligado)
+   ├─ privacidade.py  Privacy Core: reconhecer → classificar → autorizar por turno → decidir
+   │    ├─ lexico.py     Athena Lexicon: evidência PT-BR (recursos/lexico_pt_br.json)
+   │    └─ roteador.py   intenção candidata (não é permissão)
+   ├─ ferramentas.py  registro de tools + executor tipado (resultado.py) + capacidades
+   │    └─ rede.py       portão de rede: consulta/URL → privacidade → DNS/IP → transporte
    └─ cerebro.py      cliente Ollama (streaming, think, tools)
         │ HTTP
         ▼
@@ -71,6 +76,8 @@ Também no fechamento da etapa: persona humana ([004](decisoes/004-persona-human
 Servidor FastAPI + WebSocket (`athena/servidor.py`) repassando os Eventos do núcleo, página web escura para celular (`athena/web/`) e acesso fora de casa via **Tailscale Serve** (HTTPS só na rede privada; nenhuma porta aberta). Token no `.env`, cookie seguro, uma resposta por vez, sessão de 30 min. Também corrige as datas relativas ("ontem"). Detalhes e revisões: [decisoes/007](decisoes/007-athena-no-celular-pelo-navegador.md).
 
 Depois do teste real pelo celular: continuidade ("Quando?" busca de novo, ancorado no assunto), personalidade (sem interrogatório nem tom de conselheira) e privacidade das buscas (o perfil não sai do PC): [decisoes/008](decisoes/008-continuidade-personalidade-e-privacidade.md).
+
+**Fênix F01.1 (fundação segura, em revisão):** política de dados centralizada e contexto explícito por turno no lugar do estado global da 008; portão único para Tavily, DuckDuckGo, reserva, URL, DNS, redirecionamentos e enriquecimento; desfecho tipado das ferramentas e aviso quando a resposta afirma o que não foi confirmado. Propostas (não aprovadas): [decisoes/propostas](decisoes/propostas/).
 
 A ordem mudou no debate entre as três IAs: **memória (Etapa 3) vem antes do app nativo**, e o app nativo vai junto com a voz.
 

@@ -1,0 +1,142 @@
+
+[INÍCIO 01-contratos.txt]
+
+--- docs/decisoes/propostas/F-ADR-001-politica-unica-e-portao-de-rede.md L20–36 ---
+## Escolha
+- `athena/privacidade.py` separa quatro etapas: **reconhecer** (achados com posição, classe e chave de equivalência, sem guardar valor), **classificar** (PESSOAL < SEGREDO < RESTRITO), **autorizar** (`abrir_turno()` gera um `ContextoTurno` imutável) e **decidir** (`decidir_consulta` / `decidir_url`).
+- `athena/rede.py` é o portão. Para consultas: Privacy Core → `ConsultaLiberada`. Para URLs: canonicalização com o parser do httpx → Privacy Core sobre várias vistas da URL (decodificada até 2×, `+` como espaço, host IDNA) → DNS → IP público → `UrlLiberada`. A ordem é deliberada: privacidade vem **antes** do DNS.
+- Os transportes (Tavily, ddgs, HTTP) só aceitam o objeto selado (`rede.conteudo()` / `rede.destino_http()`). String crua ou liberação forjada levanta `ErroPortao`.
+- Cada destino decide de novo: reserva do DuckDuckGo, consulta simplificada, cada salto de redirecionamento e cada URL de enriquecimento. A liberação de um destino não vale para outro. A URL pedida explicitamente pode conter dado pessoal, mas só ela, na forma canônica, e nunca restrito ou segredo.
+- Sem contexto, com contexto fechado, com registro ausente ou com falha do reconhecedor, nada sai (falha fechada).
+- `@ferramenta` passa a exigir `saida_externa=True/False` (D2). O executor descarta argumentos não declarados, de modo que o modelo não consegue injetar `ctx`.
+
+## Garantias e limites (o que NÃO se promete)
+- Restrito (CPF, título, RG/CNH/passaporte rotulados) e segredo (rotulado, credenciais conhecidas, cartão por Luhn, chaves do `.env`, valores vistos na sessão) nunca saem por ferramenta genérica, nem a pedido.
+- O reconhecimento cobre as variantes testadas, não toda paráfrase. RG, CNH e passaporte só são reconhecidos quando vêm com rótulo. Texto de alta entropia sem rótulo não é tratado como segredo (evita bloquear SHA e IDs). Nome colado em URL (`fulanosilva`) não é detectado.
+- **DNS rebinding:** o IP é validado no portão, mas o httpx resolve o nome de novo ao conectar. Continua sendo um limite conhecido (ADR 002). A correção candidata é conectar no IP validado com `Host` e `sni_hostname`, e precisa de validação ao vivo de TLS e redirecionamento.
+- O ddgs abre as próprias conexões. O portão controla o conteúdo enviado, não os hosts que a biblioteca escolhe.
+- Com proxy de ambiente (`HTTP(S)_PROXY`), quem resolve o nome é o proxy, e a checagem local de IP não cobre o que ele alcança.
+- O gerador de consulta e a conversa usam o Ollama local (`cfg.host`). Ollama remoto está fora deste portão.
+- Streaming, histórico HTTP e persistência **não** são cobertos por esta decisão (F01.2).
+
+
+
+--- docs/decisoes/propostas/F-ADR-001-politica-unica-e-portao-de-rede.md L53–63 ---
+## Revisão r3 (27/11/2026, após a revisão diferencial da r2)
+- **Vigência por tentativa:** `rede.tentativa(lib, ctx)` é o contrato único antes de CADA efeito externo: cada nova tentativa do DuckDuckGo, cada período da Tavily (semana → mês), cada salto HTTP, cada leitura de enriquecimento. O fallback para o DuckDuckGo e a consulta simplificada também passam por ele, porque emitem liberações novas. O contrato revalida a liberação e marca o início da tentativa sob a mesma trava de `Vigencia.encerrar()`. **Fronteira:** uma tentativa começa quando `iniciar_tentativa()` devolve verdadeiro; depois que `encerrar()` retorna, nenhuma nova começa. A que já começou não é cancelada retroativamente: termina e fica contada (`em_andamento_no_encerramento`). `ErroPortao` deixou de ser `RuntimeError`, para que os laços de reserva não o tratem como "tente de novo".
+- **Provedor lógico × destino físico:** a liberação é para o provedor lógico (`tavily`, `duckduckgo`). O destino físico é o que o transporte contata: `api.tavily.com`, e `html.duckduckgo.com`/`duckduckgo.com` com o ddgs em `backend="duckduckgo"`. O ddgs rotula esse motor como provedor "bing" (o índice por trás do DuckDuckGo), mas a consulta só vai aos hosts do DuckDuckGo. Hosts internos de bibliotecas de terceiros não são verificados um a um; a garantia é o backend fixo e a rota fechada se o motor faltar.
+- DNS rebinding e proxy lido pelo ddgs/primp continuam como limites registrados; TLS e transporte não foram redesenhados.
+
+## Revisão r4 (27/11/2026) — admissão única de efeitos externos
+`rede._admitir(ctx, tipo)` é a **única** porta de efeito externo: a consulta DNS (`liberar_url`), cada chamada de busca e cada requisição HTTP (`tentativa`). O efeito só começa se a vigência admitir sob a trava de `encerrar()`, então um encerramento entre a decisão de privacidade e a resolução já não deixa o DNS sair (achado do parecer). A verificação é **estrutural**: em todos os caminhos normais (DDG geral/notícias, Tavily, fallback, leitura, redirecionamento, enriquecimento), os testes exigem uma admissão ativa em cada primitiva de rede falsa e nenhuma primitiva depois do encerramento (`tests/test_f011_r4.py`).
+
+## Revisão r5 (27/11/2026) — encerramento técnico
+- A admissão do DNS está **dentro** de `rede.resolver(host, porta, ctx)`: chamada direta sem contexto de operação vigente não chega ao socket.
+- `_admitir` exige um contexto de **operação** (`ctx.para_operacao()`, com diário). O contexto do turno sozinho não faz efeito externo, e nenhuma rota documentada contorna isso.
+
+
+--- docs/decisoes/propostas/F-ADR-003-contexto-de-turno-e-resultado-tipado.md L17–31 ---
+## Escolha
+- `privacidade.abrir_turno(texto, registro)` cria um `ContextoTurno(id, registro, permissoes, impedimentos, valido)` imutável, passado explicitamente ao executor, ao portão e às threads de enriquecimento. Nada fica em `self` nem em global.
+- `resultado.Resultado(ferramenta, desfecho, dados, motivo)` com `Desfecho` ∈ {nao_tentado, recusado, indisponivel, falhou, pendente, confirmado}. O desfecho vem de `ferramentas.interpretar()`, a partir do que a ferramenta devolveu, nunca do texto do modelo. `para_modelo()` inclui `desfecho` e, quando não confirmado, uma instrução honesta ("não diga que fez").
+- O núcleo emite `Evento("desfecho", {nome, desfecho, motivo})` só com metadados. Os eventos `ferramenta` levam argumentos sanitizados.
+- **Capacidades:** `ferramentas.capacidades()` resume o registro real (id, versão, saúde, saída externa, restrições). Internet aparece como `desconhecida`, porque não se afirma sem tentar. Sonda quebrada também vira `desconhecida`. A capacidade não concede permissão: o executor confere política, existência e `ativa` no momento do efeito.
+- **Outcome Verifier:** `verificar_afirmacoes(resposta, resultados)` compara afirmações ("pesquisei", "olhei seu PC", "conferi") com os resultados confirmados do turno. Como o streaming não volta atrás, a divergência vira `Evento("aviso")` para a interface e um aviso no `[contexto]` do turno seguinte, uma vez só. Sem regeneração e sem segundo LLM.
+- Avisos novos no `[contexto]`, sem tocar no system: busca automática **recusada** (diferente de "não achou"), internet desligada e afirmação sem evidência. A busca automática não é gerada quando o contexto está fechado.
+- Ferramentas desligadas: um pedido de ferramenta do modelo vira `nao_tentado` e não executa.
+
+## Limites
+- `pendente` está no contrato, mas nenhuma ferramenta atual é assíncrona. Também não há persistência do desfecho entre reinícios (F01.2).
+- O verificador cobre o vocabulário do recurso, não toda paráfrase. Sem recurso, não aponta divergência (não inventa).
+- O texto já exibido não é retirado. A correção vem no aviso e no turno seguinte.
+- O efeito no comportamento do Gemma (obedecer às instruções de desfecho) precisa de avaliação ao vivo no PC principal (F02).
+
+
+
+--- docs/decisoes/propostas/F-ADR-003-contexto-de-turno-e-resultado-tipado.md L43–54 ---
+## Revisão r3 (27/11/2026, após a revisão diferencial da r2)
+- **Evidência operacional:** `ler_pagina` só é `confirmado` com texto extraído (`caracteres > 0`); senão é `falhou`/`sem_texto`. Na busca, um item só comprova leitura se tiver texto além da cerca: `raw_content` em branco da Tavily não é anexado.
+- **Efeitos parciais em todos os caminhos:** `saltos` sai em todo retorno de `_ler_texto` (HTTP ≥ 400, tipo não suportado, exceção, texto vazio, excesso de redirecionamentos, turno encerrado). Os estados por salto, sem URL, são: `tentado` → `respondido` (com o código HTTP), `recusado` (política, antes do efeito), `nao_tentado` (falha antes do efeito, ex. DNS) e `falhou` (durante a requisição). `requisicoes_feitas` conta só tentativas que começaram. Turno encerrado no meio vira `recusado/turno_encerrado`, com o que já tinha saído registrado.
+- **Retenção conservadora (substitui o filtro por frase da r2):** `RetencaoDaRodada` não entrega nada durante a rodada. No fim: junta o texto inteiro → sanitiza o conjunto (`sanitizar_saida`, que agora **levanta** erro em vez de devolver texto) → confere as alegações frase a frase contra os resultados reais até aquele ponto → entrega só o aprovado. Falha em qualquer etapa (inclusive texto grande demais) entrega `MENSAGEM_SEGURA`. Rodada interrompida não entrega nada do que foi retido. As mensagens reaproveitadas entre rodadas e o histórico usam só o texto aprovado.
+- **Verificação sem o recurso:** se o recurso lexical falhar, a verificação usa um piso mínimo embutido (só afirmações e negações, nada que conceda); se nem isso funcionar, vale a mensagem segura.
+- **Custo aceito:** a primeira palavra aparece no fim de cada rodada. Streaming incremental fica para uma entrega própria (R24, F01.2+).
+
+## Revisão r4 (27/11/2026) — diário de efeitos independente do retorno
+Cada chamada do executor ganha `ctx.para_operacao()`: mesmo turno e mesma vigência, com um `DiarioDeEfeitos` próprio. Quem escreve no diário é a **admissão** (tipo dns/busca/http; estado iniciado/concluido/falhou, sem destino). O executor anexa `Resultado.efeitos` em qualquer caminho: retorno normal, exceção, revogação ou falha de extração. O evento conta os efeitos e `requisicoes_feitas` a partir do diário, não mais dos `saltos` montados pela ferramenta. Os testes conferem que o diário bate com o que a rede falsa viu em 8 cenários de retorno (extração quebrada, corpo quebrado, 503, PNG, vazio, redirecionamentos demais, DNS do 2º salto, sucesso). A extração de texto passou para dentro do tratamento que preserva `saltos`.
+
+## Revisão r5 (27/11/2026) — contabilidade única de efeitos
+O diário é obrigatório na admissão. Cada efeito iniciado é contado uma vez, no diário da operação que o fez. Um resultado reaproveitado do cache do turno sai com `reaproveitado=True` e zero efeitos novos. Teste-invariante: a soma dos efeitos de todos os eventos de desfecho de um turno é igual ao que a rede falsa recebeu.
+
+
+--- docs/decisoes/propostas/F-ADR-004-lexicon-minimo.md L15–28 ---
+## Escolha
+- `athena/lexico.py`: tokeniza preservando a posição de cada token no texto original (`original` nunca muda). Gera uma forma **auxiliar** minúscula e sem acento, e uma forma expandida de abreviações (`n`→`nao`, `vc`→`voce`, `pesq`→`pesquisa`) usada só para evidência. Nomes e valores comparam pela forma normal, sem expansão. A URL é um token atômico.
+- Evidências tipadas: pedido de busca e de leitura, negação, proibição (negação + verbo de saída), retratação, hipótese (exceto condicional cordial como "se puder"), condição futura, advérbio futuro antes do verbo, citação (aspas e verbo de relato) e afirmação de execução (usada pelo verificador).
+- `athena/recursos/lexico_pt_br.json` (versão `f01.1-2026-11-27`) guarda só vocabulário público, sem política. Um recurso malformado é rejeitado inteiro; ausente ou inválido vira `indisponivel`, e aí nada é autorizado, mas a proteção continua.
+- `athena/roteador.py`: evidências → `IntencaoCandidata(tipo, escopo, impedimentos)`. O escopo do pedido é o que vem depois do verbo, na mesma cláusula, até 12 palavras.
+- **Quem autoriza é o Privacy Core**, e só intenção inequívoca vira permissão: com escopo, só para PESSOAL, só naquele turno. Similaridade aproximada não existe no MVP ("pesquiza" não é pedido).
+- Regra de assimetria: evidência que **tira** autorização pode ser larga (um "não" a mais só deixa a Athena mais cautelosa); evidência que **concede** é estreita.
+
+## Limites
+- Pedido posposto ("Fulano Silva, pesquisa aí") não autoriza o termo que vem antes do verbo. É conservador e está documentado.
+- "amanhã" depois do verbo é tratado como conteúdo da busca, não como adiamento.
+- Mensagem acima de 20 mil caracteres não sustenta autorização.
+- Sarcasmo, correferência e paráfrase livre continuam com o modelo e não autorizam nada.
+
+
+
+--- docs/decisoes/propostas/F-ADR-004-lexicon-minimo.md L41–52 ---
+## Revisão r3 (27/11/2026, após a revisão diferencial da r2)
+- **Interpretação compartilhada:** a leitura de URL usa a mesma gramática de pedido atual da busca (`_pedido_atual`) e os mesmos impedimentos. "Eu costumo ler <URL>", "quero ler <URL> amanhã" e "se eu pedir pra abrir…" não autorizam.
+- **Precedência das exclusões:** `roteador.exclusoes()` junta os trechos excluídos da mensagem inteira. Os marcadores `sem/exceto/menos/tirando/excluindo/salvo/fora` valem em qualquer lugar; `não/nem` só depois de um pedido, para que "não lembro o nome, pesquisa X" continue não excluindo X. O trecho vai do marcador até a vírgula ou o fim da cláusula. O Privacy Core reconhece o trecho com as mesmas chaves de equivalência (telefone em dígitos, e-mail minúsculo, documento alfanumérico, termo do perfil). A exclusão **prevalece** sobre qualquer autorização do mesmo termo, inclusive numa lista positiva e numa URL pedida.
+- **Escopo inseguro:** exclusão referencial ("exceto meu apelido", "sem os dados dele") não deixa saber o termo, então nada pessoal é autorizado no turno (`exclusao_indeterminada`).
+- **Aprendizado ≠ autorização:** o registro de proteção aprende antes e independente do Lexicon e da rede. Um turno com o Lexicon fora protege o valor visto, continua fechado e não ganha permissão.
+- Recurso `f01.1-2026-11-27-r3`.
+
+## Revisão r4 (27/11/2026) — exclusões na mensagem inteira
+`roteador.exclusoes()` passou a ter **uma regra só**, posicional e independente de frase ou cláusula. Cada marcador de negação ou exclusão do recurso exclui o que vem depois dele no seu trecho ("mas não o Fufu", ". Não o Fufu.", "nem o Fufu"); se não houver nada depois, nega o trecho anterior ("o Fufu, não", "Fufu também não"). Não depende mais de haver pedido na mesma cláusula, e nenhum vocabulário novo foi acrescentado. A exclusão só tira autorização. "Não lembro o nome, pesquisa X" continua valendo, porque o trecho negado não contém X. Pronome ou possessivo num trecho negado ("mas não o dele", "não sei nada dele") torna a exclusão indeterminada: nada pessoal é autorizado (conservador, registrado em teste). A retratação posterior em outra frase já prevalecia e continua.
+
+## Revisão r5 (27/11/2026) — identificadores sobrepostos (no Privacy Core, sem vocabulário novo)
+A fusão de achados guarda as **partes** (chave e forma de cada achado fundido). A exclusão de qualquer parte (pela chave de equivalência ou por uma palavra significativa do trecho excluído) recusa o identificador composto inteiro: "pesquisa Fulano Silva, sem a palavra Fulano" não deixa "Fulano Silva" sair. A exclusão do composto também alcança as partes.
+
+
+--- docs/decisoes/propostas/F-ADR-002-persistencia-canonica.md L37–50 ---
+**SQLite unificado** é a fonte canônica de fatos, origens (proveniência sanitizada), exclusões (tombstones HMAC), eventos sem valores e pendências. JSONL poderá existir no futuro só como **exportação**, nunca como segundo armazenamento canônico. Justificativas: atomicidade de fato e origem numa transação (no experimento, a opção B deixou origem órfã); 1 fronteira de durabilidade por operação contra 2–3; nenhum estado intermediário a coordenar entre mídias; menos código e menor latência medida. A revisão independente concordou com a escolha e apontou condições (leitor antigo/WAL, identidade da chave, apelidos e equivalentes), que viraram os invariantes I3–I6 abaixo.
+
+## Mapa invariante → fronteira → testes (`athena/persistencia.py`)
+| Invariante | Fronteira responsável | Testes (`tests/test_persistencia.py`) |
+|---|---|---|
+| I1 Atomicidade | `Armazem.gravar` e `Armazem.esquecer`: uma transação `BEGIN IMMEDIATE` cada | queda real de processo (`os._exit`) em cada ponto; rollback em processo; `verificar()` limpo depois |
+| I2 Fonte única | um único arquivo SQLite (`memoria.db`) + a chave; nenhum outro arquivo de dados | listagem dos arquivos da pasta; esquema com todas as tabelas no mesmo banco |
+| I3 Esquecimento | `esquecer`: tombstone + remoção de **todos** os fatos de mesmo HMAC (duplicatas sob outras chaves) + apelidos + redação das origens, numa transação; correspondência incerta não apaga | duplicata e apelido inacessíveis; fato independente preservado; texto parecido (não equivalente) preservado; regravação recusada |
+| I4 Chave HMAC | `_inicializar`: sob a trava `BEGIN IMMEDIATE`, **duas etapas recuperáveis** — (1) arquivo da chave (temporário + fsync + rename + fsync do diretório, fora do SQLite); (2) impressão ancorada em `meta` no COMMIT. Depois da âncora, chave ausente, truncada ou divergente fecha o armazém | N processos na primeira inicialização; chave ausente, truncada e divergente; queda entre criar o arquivo e o COMMIT; nunca regenerar com tombstones existentes |
+| I5 Leitura | `entregar` chama o consumidor sob `BEGIN IMMEDIATE` e retorna só o desfecho | entrega entre processos, esquecimento antes da entrega e esquecimento entre o commit e o retorno público |
+| I6 WAL | `esquecer` cria a obrigação na transação da exclusão. O checkpoint completo quita os IDs selecionados antes de começar. `AUTOINCREMENT` impede reutilizar um ID confirmado | dois limpadores, fila esvaziada, novo esquecimento e recuperação com leitor ativo |
+| I7 Privacidade | `gravar` chama o Privacy Core (`privacidade.reconhecer`/`sanitizar`): valor ou chave com dado restrito, segredo ou pessoal é recusado; a origem é sanitizada; falha de classificação recusa | CPF, senha, telefone, e-mail recusados; origem com CPF gravada mascarada; classificador quebrado recusa; nada disso em claro no disco |
+| I8 Falha explícita | toda operação devolve `Resultado` tipado (`resultado.py`); CONFIRMADO só depois do COMMIT | erro de SQLite e disco cheio simulado → `falhou`, nunca `confirmado`; armazém fechado → `indisponivel` |
+
+
+
+--- docs/decisoes/propostas/F-ADR-002-persistencia-canonica.md L65–84 ---
+| Bloqueador | Correção | Garantia e limite |
+|---|---|---|
+| **I3** a redação por expressão regular alterava a origem de um fato independente ("rosa" → "a flor observada foi [esquecido] branca") | **Proveniência estruturada**: a origem guarda só `turno`, `tipo` (`pedido_explicito`), `canal` e `texto_hmac` (HMAC do texto JÁ sanitizado), sem texto livre. O esquecimento remove os fatos de mesmo HMAC de valor e só as origens que **apenas eles** referenciam. Nada é decidido por coincidência de texto. | Fato independente e origem dele ficam idênticos (mesma linha, mesmo HMAC). Limite: equivalência = mesma normalização `n1` do valor; variantes não normalizadas continuam fatos distintos. |
+| **I5** a leitura entregava o valor depois de um esquecimento confirmado (janela entre revalidação e retorno) | **Uma fronteira de ordenação**: leitura e entrega dentro de `BEGIN IMMEDIATE` (trava de escrita do SQLite, que é trava de arquivo e vale **entre processos**). `entregar(chave, consumidor)` chama o consumidor dentro da seção crítica; `ler` entrega no fim dela. A API de snapshot (`leitura()`) saiu. | Ordem total entre "entregue" e "esquecimento confirmado" para quem usa esta API, em qualquer número de processos. Limites: o consumidor segura a trava (deve ser rápido); entrega longa faz o esquecimento esperar até `ESPERA_TRAVA_MS` (10 s) e então **falhar** (nunca confirmar falso); programa externo lendo o arquivo não é controlado; nada já entregue é revogado. |
+| **I6/I8** um limpador quitava a obrigação criada por outro escritor e a recuperação dizia "concluida" com resíduo no WAL | Obrigações em `limpezas` com **id próprio**. O checkpoint só quita os ids que já existiam quando ele começou, e só se foi completo (`busy = 0` e `log = copiados`). Obrigação criada durante a limpeza continua pendente. O estado devolvido é lido do banco: a obrigação da própria operação, ou todas na recuperação. | Ocupado, erro ou queda nunca quitam. Limites: leitor externo pode adiar a limpeza indefinidamente (a obrigação continua durável e o estado continua verdadeiro); sem apagamento físico em SSD, snapshots ou backups. |
+| **I7** o segredo reconhecido na origem era gravado em claro no valor, e uma falha do classificador só na origem não impedia o commit | A operação inteira num só contexto: o registro aprende de **todos** os campos (chave, valor, apelidos, origem) e então classifica cada um com o Privacy Core existente. Qualquer achado em chave, valor ou apelido, ou segredo/documento na origem, recusa a operação. Dado pessoal na origem é sanitizado antes do HMAC. Qualquer falha de classificação ou aprendizado recusa **antes** de abrir a transação. | Sem segundo classificador. Limite: a cobertura é a do Privacy Core (variantes testadas, não detecção infalível). |
+
+**Esquema v2** (proveniência estruturada, `limpezas`). Não há dados v1 reais; um banco v1 é recusado ("versão de esquema desconhecida").
+
+### Proposta para aprovação do Gegê (não altera a decisão SQLite unificado)
+**Proveniência sem texto livre.** A r1 guardava a frase de origem sanitizada; a r2 guarda só identificadores e metadados, mais um HMAC do texto sanitizado que permite conferir depois ("este fato veio daquela fala") sem guardar a fala. Ganho: nada a redigir, nenhuma coincidência textual a decidir, menos dado pessoal em repouso. Custo: a origem não é legível; explicar "de onde veio" exige o turno ou o diário de eventos (F03). Implementado assim na r2; voltar ao texto sanitizado é uma mudança pequena, mas reabre o problema do I3.
+
+## F01.2 r3 — contrato vigente de entrega e limpeza
+
+**I5.** A única API de entrega de valores é `entregar(chave, consumidor)`. O consumidor recebe o valor durante a transação e faz uma entrega local, síncrona e breve. Geração do modelo, rede e outras operações externas devem ocorrer depois. O resultado informa presença ou ausência quando a chamada é confirmada. Esquecer impede entregas posteriores. Uma cópia já recebida continua com o consumidor, inclusive se ele lançar uma exceção e a chamada devolver `falhou`.
+
+**I6/I8.** O esquema v3 usa `INTEGER PRIMARY KEY AUTOINCREMENT` em `limpezas`. Cada obrigação confirmada recebe um ID que o SQLite preserva como já utilizado mesmo após esvaziar a fila. Assim, a quitação atrasada só pode atingir a obrigação coberta pelo checkpoint. Um leitor pode adiar a limpeza do WAL. O reinício preserva essa pendência até um checkpoint completo.
+
+**Compatibilidade.** Os bancos v1 e v2 eram exclusivamente sintéticos. A abertura recusa essas versões. Para testes na v3, usar um novo diretório e recriar os dados a partir das entradas sintéticas. A abertura não converte o banco anterior.
+
+
+[FIM 01-contratos.txt]

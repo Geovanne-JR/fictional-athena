@@ -1,0 +1,3 @@
+DEFEITO    1 resolver() direto consulta o DNS sem admissão
+DEFEITO    2 'Fulano Silva' sai apesar de 'sem a palavra Fulano'
+DEFEITO    3 cache conta a mesma busca duas vezes

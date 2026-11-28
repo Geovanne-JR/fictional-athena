@@ -1,0 +1,486 @@
+
+[INÍCIO 10-regressoes-f012.txt]
+
+--- tests/test_persistencia.py L17–163 ---
+REG = s.registro()
+VALOR, ORIGEM = "xadrez sintetico", "anota que meu jogo é xadrez sintetico"
+CENARIO = Path(__file__).with_name("cenario_persistencia.py")
+
+
+def _abrir(pasta, **kw):
+    return pe.Armazem(pasta, REG, **kw)
+
+
+def _gravar(a, chave="jogo", valor=VALOR, origem=ORIGEM, **kw):
+    return a.gravar(chave, valor, origem=origem, turno="a1", **kw)
+
+
+def _no_disco(pasta) -> bytes:
+    return b"".join(p.read_bytes() for p in Path(pasta).iterdir() if p.is_file() and p.name != "chave.hmac")
+
+
+def _cair(pasta, op, ponto):
+    r = subprocess.run([sys.executable, "-I", str(CENARIO), str(pasta), op, ponto], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def _valor(armazem, chave):
+    recebidos = []
+    r = armazem.entregar(chave, recebidos.append)
+    assert r.confirmado and r.dados == {"encontrado": bool(recebidos)}
+    return recebidos[0] if recebidos else None
+
+
+# ═════════ I1 — atomicidade de fato e proveniência ═════════
+def test_gravar_ler_com_proveniencia_estruturada(tmp_path):
+    # Divergência registrada (r2): a origem não guarda mais texto livre, só turno/tipo/canal + HMAC.
+    a = _abrir(tmp_path)
+    r = _gravar(a, origem=f"o Fulano Silva pediu: anota que meu jogo é {VALOR}")
+    assert r.desfecho == Desfecho.CONFIRMADO and r.evidencias == {"gravacao"}
+    assert _valor(a, "jogo") == VALOR
+    colunas = [c[1] for c in a.db.execute("PRAGMA table_info(origens)").fetchall()]
+    assert "texto" not in colunas and {"turno", "tipo", "canal", "texto_hmac"} <= set(colunas)
+    assert a.verificar() == {"problemas": [], "pendencias": 0}
+    a.fechar()
+    assert b"Fulano" not in _no_disco(tmp_path) and b"pediu" not in _no_disco(tmp_path)
+
+
+@pytest.mark.parametrize("ponto,fica", [("gravar:apos_origem", False), ("gravar:antes_commit", False),
+                                        ("gravar:apos_commit", True)])
+def test_queda_real_na_gravacao_nao_deixa_registro_parcial(tmp_path, ponto, fica):
+    assert _cair(tmp_path, "gravar", ponto)[0] == 77
+    a = _abrir(tmp_path)
+    assert (_valor(a, "jogo") == VALOR) is fica
+    n_fatos, n_origens = a.db.execute("SELECT (SELECT COUNT(*) FROM fatos), (SELECT COUNT(*) FROM origens)").fetchall()[0]
+    assert n_fatos == n_origens == (1 if fica else 0)          # nada de origem sem fato nem fato sem origem
+    assert a.verificar()["problemas"] == []
+
+
+@pytest.mark.parametrize("erro", [RuntimeError("queda"), sqlite3.OperationalError("database or disk is full")])
+@pytest.mark.parametrize("ponto", ["gravar:apos_origem", "gravar:antes_commit"])
+def test_falha_no_meio_da_gravacao_desfaz_e_nao_confirma(tmp_path, ponto, erro):
+    def cair(nome):
+        if nome == ponto:
+            raise erro
+    a = _abrir(tmp_path, queda=cair)
+    if isinstance(erro, sqlite3.Error):
+        r = _gravar(a)
+        assert r.desfecho == Desfecho.FALHOU and r.motivo == "armazenamento"      # I8: falha explícita
+    else:
+        with pytest.raises(RuntimeError):
+            _gravar(a)
+    assert a.db.execute("SELECT COUNT(*) FROM origens").fetchall()[0][0] == 0
+    assert _valor(a, "jogo") is None
+
+
+# ═════════ I2 — fonte única de verdade ═════════
+def test_um_unico_armazenamento(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, apelidos=("jogo preferido",))
+    a.esquecer("jogo")
+    tabelas = {n for (n,) in a.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"meta", "origens", "fatos", "apelidos", "exclusoes", "eventos", "limpezas"} <= tabelas  # r2: obrigações com id
+    a.fechar()
+    assert {p.name for p in tmp_path.iterdir()} <= {"memoria.db", "memoria.db-wal", "memoria.db-shm", "chave.hmac"}
+
+
+# ═════════ I3 — esquecimento: tombstone, equivalentes, duplicatas e apelidos ═════════
+def test_esquecer_alcanca_equivalentes_e_preserva_independentes(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, "jogo", "Xadrez Sintetico", "meu jogo é Xadrez Sintetico", apelidos=("jogo preferido",))
+    _gravar(a, "passatempo", "xadrez   sintetico", "passatempo: xadrez sintetico")    # duplicata equivalente
+    _gravar(a, "cor", "azul sintetico", "minha cor é azul sintetico")                  # independente
+    _gravar(a, "esporte", "xadrez sintetico rapido", "esporte: xadrez sintetico rapido")  # só parecido
+    r = a.esquecer("jogo preferido")                                                     # pelo apelido
+    assert r.confirmado and r.dados["esquecidos"] == 2 and r.dados["exclusao"] == "confirmada"
+    for chave in ("jogo", "jogo preferido", "passatempo"):
+        assert a.entregar(chave, pytest.fail).dados == {"encontrado": False}
+    assert _valor(a, "cor") == "azul sintetico"
+    assert _valor(a, "esporte") == "xadrez sintetico rapido"      # correspondência incerta não apaga
+    # Divergência registrada (r2): as origens dos esquecidos saem por REFERÊNCIA; as demais ficam intactas.
+    assert a.db.execute("SELECT COUNT(*) FROM origens").fetchall()[0][0] == 2
+    assert a.verificar()["problemas"] == []
+
+
+def test_valor_esquecido_nao_e_regravado_nem_apos_reinicio(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a)
+    a.esquecer("jogo")
+    assert _gravar(a, "outra", "XADREZ  sintetico").motivo == "valor_esquecido"
+    a.fechar()
+    b = _abrir(tmp_path)
+    assert _gravar(b, "mais_uma", VALOR).motivo == "valor_esquecido"
+
+
+def test_tombstone_preservado_e_sem_valor_em_claro(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, "jogo", VALOR)
+    _gravar(a, "cor", "azul sintetico", "cor azul sintetico")
+    a.esquecer("jogo")
+    a.esquecer("cor")
+    assert a.db.execute("SELECT COUNT(*) FROM exclusoes").fetchall()[0][0] == 2
+    a.fechar()
+    disco = _no_disco(tmp_path)
+    assert VALOR.encode() not in disco and b"azul sintetico" not in disco
+
+
+@pytest.mark.parametrize("ponto,esquecido", [("esquecer:apos_tombstone", False), ("esquecer:antes_commit", False),
+                                             ("esquecer:apos_commit", True), ("limpeza:antes_checkpoint", True),
+                                             ("limpeza:apos_checkpoint", True)])
+def test_queda_real_no_esquecimento(tmp_path, ponto, esquecido):
+    assert _cair(tmp_path, "esquecer", ponto)[0] == 77
+    a = _abrir(tmp_path)                                  # recuperação ao abrir
+    assert (_valor(a, "jogo") is None) is esquecido
+    if esquecido:
+        assert a.ultima_recuperacao["limpeza_fisica"] == "concluida" and a.verificar()["pendencias"] == 0
+        a.fechar()
+        assert VALOR.encode() not in _no_disco(tmp_path)  # a limpeza retomada tirou o valor dos arquivos
+    else:
+        assert a.db.execute("SELECT COUNT(*) FROM exclusoes").fetchall()[0][0] == 0
+
+
+# ═════════ I4 — identidade da chave HMAC ═════════
+def test_primeira_inicializacao_concorrente_tem_uma_chave_so(tmp_path):
+    procs = [subprocess.Popen([sys.executable, "-I", str(CENARIO), str(tmp_path), "init", "-"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(6)]
+    saidas = [p.communicate(timeout=60) for p in procs]
+    assert all(p.returncode == 0 for p in procs), [e for _, e in saidas]
+    assert len({o.strip() for o, _ in saidas}) == 1                    # todos viram a mesma chave
+    assert not (tmp_path / "chave.hmac.tmp").exists()
+    assert _abrir(tmp_path).verificar()["problemas"] == []
+
+
+
+--- tests/test_persistencia.py L164–193 ---
+
+@pytest.mark.parametrize("estrago", ["ausente", "truncada", "divergente"])
+def test_chave_ausente_truncada_ou_divergente_fecha_e_nao_regenera(tmp_path, estrago):
+    a = _abrir(tmp_path)
+    _gravar(a)
+    a.esquecer("jogo")
+    a.fechar()
+    chave = tmp_path / "chave.hmac"
+    if estrago == "ausente":
+        chave.unlink()
+    elif estrago == "truncada":
+        chave.write_bytes(chave.read_bytes()[:10])
+    else:
+        chave.write_bytes(bytes(32))
+    antes = chave.read_bytes() if chave.exists() else None
+    with pytest.raises(pe.ErroArmazem):
+        _abrir(tmp_path)
+    assert (chave.read_bytes() if chave.exists() else None) == antes   # nada regenerado
+
+
+@pytest.mark.parametrize("ponto", ["init:apos_chave", "init:antes_commit"])
+def test_queda_entre_criar_a_chave_e_ancorar_no_banco(tmp_path, ponto):
+    codigo, _ = _cair(tmp_path, "init", ponto)
+    assert codigo == 77 and (tmp_path / "chave.hmac").exists()
+    a = _abrir(tmp_path)                       # banco vazio, nada ancorado: adota o arquivo existente
+    impressao = a.db.execute("SELECT valor FROM meta WHERE chave='chave_impressao'").fetchall()[0][0]
+    assert impressao == pe._impressao((tmp_path / "chave.hmac").read_bytes())
+    assert _gravar(a).confirmado
+
+
+
+
+--- tests/test_persistencia.py L282–305 ---
+def test_armazem_fechado_e_indisponivel(tmp_path):
+    a = _abrir(tmp_path)
+    a.fechar()
+    for r in (_gravar(a), a.entregar("jogo", pytest.fail), a.esquecer("jogo")):
+        assert r.desfecho == Desfecho.INDISPONIVEL and not r.confirmado
+
+
+def test_ausencia_verificada_e_diferente_de_falha(tmp_path):
+    a = _abrir(tmp_path)
+    r = a.entregar("nao_existe", pytest.fail)
+    assert r.confirmado and r.dados == {"encontrado": False}
+
+
+def test_erro_de_armazenamento_no_esquecimento_nao_confirma(tmp_path):
+    def cair(nome):
+        if nome == "esquecer:antes_commit":
+            raise sqlite3.OperationalError("disk I/O error")
+    a = _abrir(tmp_path)
+    _gravar(a)
+    a._queda = cair
+    r = a.esquecer("jogo")
+    assert r.desfecho == Desfecho.FALHOU and _valor(a, "jogo") == VALOR
+
+
+
+
+--- tests/test_persistencia_r2.py L14–53 ---
+import sinteticos as s
+
+REG = s.registro()
+CENARIO = Path(__file__).with_name("cenario_persistencia.py")
+
+
+def _abrir(pasta, **kw):
+    return pe.Armazem(pasta, REG, **kw)
+
+
+def _gravar(a, chave, valor, origem=None, **kw):
+    return a.gravar(chave, valor, origem=origem or f"anota {chave}: {valor}", turno="b2", **kw)
+
+
+def _no_disco(pasta) -> bytes:
+    return b"".join(p.read_bytes() for p in Path(pasta).iterdir() if p.is_file() and p.name != "chave.hmac")
+
+
+def _origem(a, chave):
+    return a.db.execute("SELECT o.id, o.turno, o.tipo, o.canal, o.texto_hmac FROM fatos f JOIN origens o "
+                        "ON o.id=f.origem_id WHERE f.chave=?", (chave,)).fetchall()
+
+
+# ═════════ I3 — proveniência independente intacta; exclusão só por referência ═════════
+@pytest.mark.parametrize("esquecido,independente,origem_indep", [
+    ("rosa", "rosa branca", "a flor observada foi rosa branca"),          # caso do parecer
+    ("azul", "azul marinho", "a cor do carro era azul marinho"),
+    ("xadrez", "xadrez rapido", "xadrez é o que ele joga; xadrez rapido"),
+    ("Maria Flor", "flor", "flor de Maria Flor"),
+])
+def test_origem_de_fato_independente_nao_e_alterada(tmp_path, esquecido, independente, origem_indep):
+    a = _abrir(tmp_path)
+    _gravar(a, "preferencia", esquecido, f"minha preferência é {esquecido}")
+    _gravar(a, "observacao", independente, origem_indep)
+    antes = _origem(a, "observacao")
+    assert a.esquecer("preferencia").confirmado
+    recebidos = []
+    assert a.entregar("observacao", recebidos.append).confirmado
+    assert recebidos == [independente]
+    assert _origem(a, "observacao") == antes                               # mesma linha, mesmo HMAC
+
+
+--- tests/test_persistencia_r2.py L100–171 ---
+def test_esquecimento_confirmado_antes_impede_a_entrega(tmp_path):
+    a, b = _abrir(tmp_path), _abrir(tmp_path)
+    _gravar(a, "cor", "turquesa")
+    assert b.esquecer("cor").confirmado
+    recebido = []
+    r = a.entregar("cor", recebido.append)
+    assert r.confirmado and r.dados == {"encontrado": False} and recebido == []
+
+
+def test_esquecimento_apos_commit_antes_do_retorno_publico(tmp_path):
+    leitor, escritor = _abrir(tmp_path), _abrir(tmp_path)
+    assert _gravar(leitor, "cor", "turquesa").confirmado
+    ordem = []
+
+    def consumir(valor):
+        assert leitor.db.in_transaction
+        ordem.append(valor)
+
+    def ao_retornar(frame, evento, argumento):
+        # Intercala outra conexão depois do COMMIT, antes de o chamador receber o Resultado.
+        if evento == "return" and frame.f_code is pe.Armazem.entregar.__code__:
+            assert not leitor.db.in_transaction
+            assert escritor.esquecer("cor").dados["exclusao"] == "confirmada"
+            ordem.append("esquecido")
+
+    anterior = sys.getprofile()
+    sys.setprofile(ao_retornar)
+    try:
+        r = leitor.entregar("cor", consumir)
+    finally:
+        sys.setprofile(anterior)
+    assert ordem == ["turquesa", "esquecido"]
+    assert r.confirmado and r.dados == {"encontrado": True}
+    assert leitor.entregar("cor", pytest.fail).dados == {"encontrado": False}
+    assert not hasattr(leitor, "ler")
+
+
+def test_ordem_entre_processos(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, "jogo", "xadrez sintetico")
+    leitor = subprocess.Popen([sys.executable, "-I", str(CENARIO), str(tmp_path), "entregar_lento", "-"],
+                              stdout=subprocess.PIPE, text=True)
+    for _ in range(500):
+        if (tmp_path / "dentro").exists():
+            break
+        time.sleep(0.01)
+    assert (tmp_path / "dentro").read_text() == "xadrez sintetico"
+    feito = {}
+    t = threading.Thread(target=lambda: feito.update(r=a.esquecer("jogo"), em=time.time()))
+    t.start()
+    time.sleep(0.3)
+    assert "r" not in feito                                                # outro processo ainda entregando
+    (tmp_path / "soltar").write_text("1")
+    t.join(10)
+    saida, _ = leitor.communicate(timeout=10)
+    assert saida.strip() == "encontrado" and feito["r"].confirmado
+    assert float((tmp_path / "entregue_em").read_text()) <= feito["em"]
+    assert a.entregar("jogo", pytest.fail).dados == {"encontrado": False}
+
+
+def test_consumidor_que_falha_solta_a_trava_e_preserva_a_entrega_ja_feita(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, "cor", "turquesa")
+
+    recebidos = []
+
+    def quebra(valor):
+        recebidos.append(valor)
+        raise RuntimeError("consumidor caiu")
+    assert a.entregar("cor", quebra).desfecho == Desfecho.FALHOU
+    assert recebidos == ["turquesa"]
+    assert _abrir(tmp_path).esquecer("cor").confirmado                     # trava foi solta
+
+
+--- tests/test_persistencia_r2.py L234–295 ---
+def test_falha_no_checkpoint_nao_quita(tmp_path):
+    def erro(p):
+        if p == "limpeza:antes_checkpoint":
+            raise sqlite3.OperationalError("disk I/O error")
+    a = _abrir(tmp_path, queda=erro)
+    _gravar(a, "cor", "turquesa")
+    r = a.esquecer("cor")
+    assert r.dados["exclusao"] == "confirmada" and r.dados["limpeza_fisica"] == "pendente"
+    assert a.verificar()["pendencias"] == 1
+
+
+def test_quitacao_atrasada_apos_esvaziar_fila_preserva_obrigacao_nova(tmp_path):
+    segundo = _abrir(tmp_path)
+    leitor = sqlite3.connect(tmp_path / "memoria.db", isolation_level=None)
+    marcador = "segundo item experimental"
+
+    def intercalar(ponto):
+        if ponto != "limpeza:apos_checkpoint":
+            return
+        # Outro limpador quita a primeira obrigação enquanto o primeiro ainda guarda seu ID.
+        assert segundo.retomar_limpeza() == "concluida"
+        assert segundo.verificar()["pendencias"] == 0
+        assert _gravar(segundo, "dois", marcador).confirmado
+        leitor.execute("BEGIN")
+        leitor.execute("SELECT COUNT(*) FROM fatos").fetchall()
+        novo = segundo.esquecer("dois")
+        assert novo.dados["exclusao"] == "confirmada" and novo.dados["limpeza_fisica"] == "pendente"
+
+    primeiro = _abrir(tmp_path, queda=intercalar)
+    try:
+        assert _gravar(primeiro, "um", "primeiro item").confirmado
+        assert primeiro.esquecer("um").dados["limpeza_fisica"] == "concluida"
+        primeiro.fechar()
+        segundo.fechar()
+        reaberto = _abrir(tmp_path)
+        assert reaberto.ultima_recuperacao["limpeza_fisica"] == "pendente"
+        assert reaberto.verificar()["pendencias"] == 1
+        assert reaberto.entregar("dois", pytest.fail).dados == {"encontrado": False}
+    finally:
+        leitor.close()
+    assert reaberto.retomar_limpeza() == "concluida"
+    assert reaberto.verificar()["pendencias"] == 0
+    reaberto.fechar()
+    assert marcador.encode() not in _no_disco(tmp_path)
+
+
+def test_queda_de_processo_no_meio_da_limpeza_com_dado_anterior(tmp_path):
+    a = _abrir(tmp_path)
+    _gravar(a, "cor", "turquesa")
+    a.fechar()
+    r = subprocess.run([sys.executable, "-I", str(CENARIO), str(tmp_path), "esquecer", "limpeza:apos_checkpoint"])
+    assert r.returncode == 77
+    b = _abrir(tmp_path)                                                    # recuperação retoma as duas obrigações
+    assert b.ultima_recuperacao["limpeza_fisica"] == "concluida" and b.verificar()["pendencias"] == 0
+    b.fechar()
+    disco = _no_disco(tmp_path)
+    assert b"xadrez sintetico" not in disco                    # o esquecido saiu dos arquivos
+    recebidos = []
+    assert _abrir(tmp_path).entregar("cor", recebidos.append).confirmado
+    assert recebidos == ["turquesa"]   # o independente continua
+
+
+
+
+--- tests/test_persistencia_r2.py L296–335 ---
+# ═════════ I7 — a operação inteira num só contexto de proteção ═════════
+@pytest.mark.parametrize("chave,valor,origem,apelidos", [
+    ("marcador", "MARCADORSINTETICO", "minha api key: MARCADORSINTETICO", ()),         # caso do parecer
+    ("wifi", "Hx9kq2Zz", "a senha do wifi é Hx9kq2Zz", ()),
+    ("jogo", "xadrez sintetico", f"senha: {s.SENHA}", (s.SENHA,)),
+    ("jogo", "xadrez sintetico", "anota", (s.CPF,)),
+    ("jogo", "xadrez sintetico", f"meu cpf é {s.CPF}, anota o jogo", ()),            # documento só na origem
+    (s.SENHA, "xadrez sintetico", f"senha: {s.SENHA}", ()),                          # segredo vira chave
+    ("doc", "AB123456", "meu passaporte é AB123456", ()),
+])
+def test_protecao_vista_em_qualquer_campo_vale_para_a_operacao(tmp_path, chave, valor, origem, apelidos):
+    a = _abrir(tmp_path)
+    r = a.gravar(chave, valor, origem=origem, turno="b2", apelidos=apelidos)
+    assert r.desfecho == Desfecho.RECUSADO and r.motivo == "dado_protegido"
+    assert a.db.execute("SELECT COUNT(*) FROM fatos").fetchall()[0][0] == 0
+    a.fechar()
+    assert valor.encode() not in _no_disco(tmp_path)
+
+
+@pytest.mark.parametrize("alvo", ["origem", "valor", "apelido", "chave"])
+def test_falha_parcial_do_classificador_impede_o_commit(tmp_path, monkeypatch, alvo):
+    campos = {"chave": "jogo", "valor": "xadrez sintetico", "origem": "anota meu jogo", "apelido": "passatempo"}
+    original = pv.reconhecer
+
+    def falha_em(texto, registro=None):
+        if texto == campos[alvo]:
+            raise RuntimeError("classificador quebrou neste campo")
+        return original(texto, registro)
+    monkeypatch.setattr(pv, "reconhecer", falha_em)
+    a = _abrir(tmp_path)
+    r = a.gravar(campos["chave"], campos["valor"], origem=campos["origem"], turno="b2", apelidos=(campos["apelido"],))
+    assert r.desfecho == Desfecho.RECUSADO and r.motivo == "classificacao_falhou"
+    assert a.db.execute("SELECT COUNT(*) FROM fatos").fetchall()[0][0] == 0
+
+
+def test_falha_no_aprendizado_tambem_impede(tmp_path, monkeypatch):
+    monkeypatch.setattr(pv.RegistroPrivacidade, "aprender", lambda self, t: (_ for _ in ()).throw(RuntimeError("x")))
+    assert _gravar(_abrir(tmp_path), "jogo", "xadrez sintetico").motivo == "classificacao_falhou"
+
+
+
+
+--- tests/cenario_persistencia.py L1–44 ---
+"""Executa uma operação do armazém e MORRE (os._exit) no ponto pedido. Só para testes.
+uso: cenario_persistencia.py <pasta> <init|gravar|esquecer> <ponto>"""
+import os
+import sys
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(RAIZ), str(RAIZ / "tests")]
+from athena.persistencia import Armazem  # noqa: E402
+import sinteticos as s  # noqa: E402
+
+pasta, op, ponto = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+
+def cair(nome):
+    if nome == ponto:
+        os._exit(77)
+
+
+REG = s.registro()
+if op == "esquecer":
+    pre = Armazem(pasta, REG)
+    pre.gravar("jogo", "xadrez sintetico", origem="anota que meu jogo é xadrez sintetico", turno="a1")
+    pre.fechar()
+if op == "entregar_lento":   # leitor em OUTRO processo: segura a entrega até o arquivo 'soltar' existir
+    import time
+    leitor = Armazem(pasta, REG)
+
+    def consumir(valor):
+        (pasta / "dentro").write_text(valor)
+        while not (pasta / "soltar").exists():
+            time.sleep(0.01)
+        (pasta / "entregue_em").write_text(repr(time.time()))
+
+    r = leitor.entregar("jogo", consumir)
+    print("encontrado" if r.dados.get("encontrado") else "ausente")
+    sys.exit(0)
+a = Armazem(pasta, REG, queda=cair)
+if op == "gravar":
+    a.gravar("jogo", "xadrez sintetico", origem="anota que meu jogo é xadrez sintetico", turno="a1")
+elif op == "esquecer":
+    a.esquecer("jogo")
+print(a._caminho_chave().read_bytes().hex() if op == "init" else "ok")
+sys.exit(0)
+
+[FIM 10-regressoes-f012.txt]

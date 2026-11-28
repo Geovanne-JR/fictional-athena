@@ -1,0 +1,4 @@
+corrigido  I3 origem do fato independente alterada
+corrigido  I5 valor entregue após esquecimento confirmado
+corrigido  I6/I8 recuperação diz 'concluida' com valor no WAL
+corrigido  I7 segredo da origem gravado no valor
