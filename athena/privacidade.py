@@ -765,3 +765,79 @@ def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | Contex
         chave = re.sub(r"[^\w]", "", str(k))[:40] or "_"
         saida[chave] = sanitizar(v if isinstance(v, str) else str(v), fonte)[:300]
     return saida
+
+
+# ─────────────────────────────────────────────────────────────
+#  5. Captura explícita (F03.1)
+# ─────────────────────────────────────────────────────────────
+MAX_FATO = 100   # fato comum é curto; o resto é recusado (e a chave derivada não colide por corte)
+_IMPEDE_ESCRITA = frozenset({
+    lexico.TipoEvidencia.HIPOTESE, lexico.TipoEvidencia.CONDICAO_FUTURA, lexico.TipoEvidencia.TEMPO_FUTURO,
+    lexico.TipoEvidencia.RETRATACAO, lexico.TipoEvidencia.CITACAO, lexico.TipoEvidencia.PROIBICAO})
+_ABERTURA_DO_FATO = re.compile(r"^\s*(?:que\s+|:\s*)", re.I)
+_DOIS_FATOS = re.compile(r"\s(?:e|mas|tambem|além disso|alem disso)\s+que\s|;|\s+e\s+tamb[eé]m\s", re.I)
+
+
+@dataclass(frozen=True)
+class DecisaoCaptura:
+    pedido: bool                                  # a mensagem pede para anotar (algum candidato)
+    permitido: bool = False
+    fato: str = field(default="", repr=False)     # o fato exatamente como ele escreveu
+    motivo: str = ""                              # rótulo estável, nunca o valor
+
+
+def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
+    """Política central da captura explícita (F03.1). Só grava o que a PRÓPRIA mensagem pede, agora,
+    sem impedimento, com um único fato comum: moldura da lista positiva (estudo, projeto, preferência),
+    nenhum tema sensível e nenhum achado do Privacy Core. Na escrita, qualquer hipótese, condição,
+    retratação, citação ou proibição na mensagem inteira (não só na cláusula do pedido) fecha.
+    Qualquer falha fecha. Não lê nem grava nada: quem grava é o armazém, com a mesma classificação (I7)."""
+    if not isinstance(texto, str):
+        return DecisaoCaptura(False, motivo="sem_pedido")
+    try:
+        analise = lexico.analisar(texto)
+        if not analise.disponivel:
+            return DecisaoCaptura(False, motivo="lexico_indisponivel")  # sem vocabulário, não há pedido detectável
+        intencoes = roteador.intencoes_candidatas(analise)
+        anotar = [i for i in intencoes if i.tipo == roteador.TipoIntencao.ANOTAR]
+        if not anotar:
+            return DecisaoCaptura(False, motivo="sem_pedido")
+        if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
+            return DecisaoCaptura(True, motivo="sem_contexto")
+        if len(anotar) > 1:
+            return DecisaoCaptura(True, motivo="pedidos_multiplos")
+        it = anotar[0]
+        if not it.inequivoca:
+            return DecisaoCaptura(True, motivo=it.impedimentos[0])
+        if len(intencoes) > 1:
+            return DecisaoCaptura(True, motivo="pedido_misto")
+        if "?" in texto:
+            return DecisaoCaptura(True, motivo="pergunta")
+        if any(e.tipo in _IMPEDE_ESCRITA for e in analise.evidencias):
+            return DecisaoCaptura(True, motivo="mensagem_condicional")
+        fato = _ABERTURA_DO_FATO.sub("", it.escopo).strip().rstrip(".!").strip()
+        if not fato:
+            return DecisaoCaptura(True, motivo="fato_vazio")
+        if len(fato) > MAX_FATO:
+            return DecisaoCaptura(True, motivo="fato_longo")
+        if _DOIS_FATOS.search(f" {fato} "):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")
+        resto = texto[texto.find(it.escopo) + len(it.escopo):] if it.escopo in texto else ""
+        if any(c.isalnum() for c in resto):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")   # outra frase depois do fato
+        af = lexico.analisar(fato)
+        if not af.disponivel or not af.tokens:
+            return DecisaoCaptura(True, motivo="classificacao_falhou")
+        if af.de(lexico.TipoEvidencia.NEGACAO):
+            return DecisaoCaptura(True, motivo="negacao_no_fato")
+        formas = [p for t in af.tokens for p in t.forma.split() if any(c.isalnum() for c in p)]
+        listas = af.recursos.listas
+        if not any(tuple(formas[:len(m)]) == m for m in listas["fatos_comuns"]):
+            return DecisaoCaptura(True, motivo="fato_nao_admitido")
+        if any(tuple(formas[i:i + len(t)]) == t for t in listas["temas_sensiveis"] for i in range(len(formas))):
+            return DecisaoCaptura(True, motivo="tema_sensivel")
+        if reconhecer(fato, ctx.registro.aprender(texto)):
+            return DecisaoCaptura(True, motivo="dado_protegido")
+        return DecisaoCaptura(True, True, fato, "ok")
+    except Exception:  # noqa: BLE001 — classificação quebrada nunca grava
+        return DecisaoCaptura(True, motivo="classificacao_falhou")

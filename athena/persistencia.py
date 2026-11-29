@@ -319,6 +319,25 @@ class Armazem:
         self._queda("gravar:apos_commit")
         return Resultado(NOME, Desfecho.CONFIRMADO, {"fato": fid, "origem": oid}, evidencias=frozenset({"gravacao"}))
 
+    def chave_do_fato(self, valor: str) -> str:
+        """F03.1: chave opaca derivada do valor normalizado (HMAC com domínio próprio). Mesmo valor
+        normalizado → mesma chave; o chamador não inventa chaves nem guarda uma segunda referência."""
+        return "f1-" + self._hmac("chave-fato-v1", normalizar(valor)).hex()[:40]
+
+    def gravar_fato(self, valor: str, *, origem: str, turno: str, canal: str = "teste") -> Resultado:
+        """Captura explícita (F03.1) pelo MESMO caminho de `gravar` (I1, I7, I8, tombstone). Chave já
+        ocupada = o mesmo valor normalizado já está gravado (a chave deriva dele), decidido dentro da
+        transação de `gravar`: desfecho CONFIRMADO com `ja_existia`, nada novo escrito."""
+        if not self.aberto:
+            return self._indisponivel()
+        if not isinstance(valor, str):
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
+        r = self.gravar(self.chave_do_fato(valor), valor, origem=origem, turno=turno, canal=canal)
+        if r.desfecho == Desfecho.RECUSADO and r.motivo == "chave_existente":
+            return Resultado(NOME, Desfecho.CONFIRMADO, {"ja_existia": True}, "ja_existia",
+                             evidencias=frozenset({"gravacao"}))
+        return r
+
     def _buscar(self, chave: str):
         n = normalizar(chave)
         return _um(self.db.execute(

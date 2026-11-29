@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
+import threading
 from datetime import datetime
 from typing import Iterator
 
@@ -60,6 +61,32 @@ AVISO_VOLATIL = (
 )
 
 
+# F03.1 — o que a captura explícita realmente fez (o [contexto] nunca afirma mais que o Resultado).
+AVISO_MEMORIA_GRAVADA = ("ele pediu para anotar e o fato FOI GRAVADO na memória (só esse fato, como ele escreveu). "
+                         "Confirme em poucas palavras, sem repetir nenhum outro dado.")
+AVISO_MEMORIA_JA = "ele pediu para anotar, mas esse fato JÁ ESTAVA anotado; nada novo foi gravado. Diga isso em poucas palavras."
+AVISO_MEMORIA_RECUSADA = ("ele pediu para anotar, mas NADA foi gravado: {motivo}. Não diga que anotou nem que vai "
+                          "lembrar; explique em uma frase.")
+AVISO_MEMORIA_FALHOU = ("ele pediu para anotar, mas a gravação FALHOU e nada foi guardado. Não diga que anotou; diga "
+                        "que não conseguiu agora.")
+AVISO_MEMORIA_DESLIGADA = ("ele pediu para anotar, mas a memória está DESLIGADA nesta configuração: nada foi gravado. "
+                           "Não diga que anotou nem que vai lembrar depois.")
+MOTIVOS_DE_RECUSA = {
+    "pergunta": "era uma pergunta, não um pedido", "negacao": "o pedido estava negado",
+    "hipotese": "era hipotético", "condicao_posposta": "dependia de uma condição",
+    "condicao_futura": "era para depois", "retratacao": "ele voltou atrás", "citacao": "era uma citação",
+    "sem_pedido_atual": "não era um pedido direto", "mensagem_condicional": "a mensagem tinha condição, hipótese ou retratação",
+    "pedidos_multiplos": "um pedido de anotação por vez", "pedido_misto": "a mensagem misturava outro pedido",
+    "fatos_multiplos": "um fato por vez", "fato_vazio": "não havia fato para anotar",
+    "fato_longo": "o fato era longo demais", "negacao_no_fato": "o fato tinha negação (fica ambíguo)",
+    "fato_nao_admitido": "por enquanto só guardo fatos simples sobre estudos, projetos e preferências",
+    "tema_sensivel": "assunto sensível (saúde, religião, dinheiro...) não é guardado",
+    "dado_protegido": "tinha dado pessoal ou protegido", "valor_esquecido": "esse fato foi esquecido antes e não volta",
+    "classificacao_falhou": "a proteção de dados não conseguiu conferir", "sem_contexto": "a proteção do turno não estava ativa",
+    "campos_invalidos": "o fato não passou na validação",
+}
+
+
 class Athena:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -81,6 +108,40 @@ class Athena:
         # registro imutável; a autorização de cada mensagem vem de abrir_turno(), nunca de global.
         self.registro = privacidade.RegistroPrivacidade.do_perfil(
             self.perfil, cfg.nome_usuario, segredos=[os.environ.get(k) for k in sorted(CHAVES_DA_ATHENA)])
+        self._arm = None  # F03.1: armazém aberto só quando a captura estiver ligada e for usada
+        self._trava_memoria = threading.Lock()
+
+    # ── F03.1: captura explícita (memória experimental, desligada por padrão, dados sintéticos) ──
+    def _armazem(self):
+        """Abre o armazém sob demanda (só com a captura ligada) e reutiliza na sessão."""
+        if self._arm is None:
+            from .persistencia import Armazem
+            self._arm = Armazem(self.cfg.pasta_dados / "memoria", self.registro)
+        return self._arm
+
+    def _capturar(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado | None]:
+        decisao = privacidade.decidir_captura(texto, ctx)
+        if not decisao.pedido:
+            return "", None
+        if not self.cfg.memoria_captura:  # memória desligada: nenhuma escrita, nem abertura do banco
+            return AVISO_MEMORIA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada")
+        if not decisao.permitido:
+            motivo = MOTIVOS_DE_RECUSA.get(decisao.motivo, "o pedido não era um fato simples e inequívoco")
+            return AVISO_MEMORIA_RECUSADA.format(motivo=motivo), Resultado("memoria", Desfecho.RECUSADO, {},
+                                                                            decisao.motivo)
+        try:
+            with self._trava_memoria:  # servidor web: uma operação por vez na conexão compartilhada
+                arm = self._armazem()
+                arm.registro = self.registro  # o que a sessão já reconhece como protegido vale na gravação
+                r = arm.gravar_fato(decisao.fato, origem=texto, turno=ctx.id, canal=self.cfg.canal_memoria)
+        except Exception:  # noqa: BLE001 — armazém não abriu (chave divergente, disco...): nada gravado
+            r = Resultado("memoria", Desfecho.FALHOU, {}, "armazem_indisponivel")
+        if r.confirmado:
+            return (AVISO_MEMORIA_JA if r.dados.get("ja_existia") else AVISO_MEMORIA_GRAVADA), r
+        if r.desfecho == Desfecho.RECUSADO:
+            motivo = MOTIVOS_DE_RECUSA.get(r.motivo, "o armazém recusou")
+            return AVISO_MEMORIA_RECUSADA.format(motivo=motivo), r
+        return AVISO_MEMORIA_FALHOU, r
 
     def capacidades(self) -> tuple[fer.Capacidade, ...]:
         """Self-Awareness mínima: o que existe e está ligado agora (não é permissão)."""
@@ -154,6 +215,14 @@ class Athena:
         resultados: list[Resultado] = []
         retidas: list[str] = []
         ja_buscado: dict = {}
+        # F03.1: captura explícita ANTES de qualquer geração. O desfecho real (Resultado do armazém) vai
+        # para o Outcome Verifier ("anotei" exige gravação) e um aviso verdadeiro vai para o [contexto].
+        aviso_memoria, r_memoria = self._capturar(texto, ctx)
+        if r_memoria is not None:
+            resultados.append(r_memoria)
+            yield Evento("desfecho", r_memoria.evento())
+        if aviso_memoria:
+            avisos.append(aviso_memoria)
         ancora = self._ancora_de_busca()
         # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
         seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)
@@ -297,5 +366,9 @@ class Athena:
     def dormir(self) -> bool:
         """Salva o estado e libera a VRAM."""
         self.motor.salvar()
+        with self._trava_memoria:
+            if self._arm is not None:
+                self._arm.fechar()
+                self._arm = None
         return self.cerebro.descarregar()
 

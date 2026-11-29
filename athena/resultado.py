@@ -47,9 +47,10 @@ OBS_DESFECHO = {
 
 # Que evidência cada categoria de afirmação exige (as evidências vêm de ferramentas.interpretar).
 # "li a página" exige leitura de fato; busca com só título e trecho não basta.
-EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}, "pc": {"pc"}}
+EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}, "pc": {"pc"},
+         "escrita": {"gravacao"}}  # F03.1: "anotei" só com gravação confirmada pelo armazém
 DESCRICAO_CATEGORIA = {"busca": "pesquisa", "leitura": "leitura de página", "web": "pesquisa na internet",
-                       "pc": "leitura do PC", "qualquer": "verificação"}
+                       "pc": "leitura do PC", "escrita": "anotação ou gravação", "qualquer": "verificação"}
 
 
 @dataclass(frozen=True)

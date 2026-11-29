@@ -26,7 +26,10 @@ class Config:
     ferramentas_ativas: bool = True
     porta_servidor: int = 8765
     sessao_minutos: int = 30
-    diario_v1: bool = False  # P-5: diário legado desligado até a persistência segura (F01.2)
+    diario_v1: bool = False
+    # F03.1 (experimental): captura explícita no armazém canônico. Desligada por padrão; só dados sintéticos.
+    memoria_captura: bool = False
+    canal_memoria: str = "terminal"  # P-5: diário legado desligado até a persistência segura (F01.2)
 
     @property
     def opcoes_ollama(self) -> dict:
@@ -91,4 +94,5 @@ def carregar(caminho: Path | None = None) -> Config:
         porta_servidor=int(d.get("servidor", {}).get("porta", 8765)),
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
         diario_v1=d["memoria"].get("diario_v1", False) is True,
+        memoria_captura=d["memoria"].get("captura", False) is True,  # só true explícito liga
     )

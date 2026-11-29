@@ -20,6 +20,7 @@ MAX_PALAVRAS_ESCOPO = 12  # o pedido "pesquisa X" vale para X, não para a mensa
 class TipoIntencao(StrEnum):
     BUSCAR = "buscar"
     LER_URL = "ler_url"
+    ANOTAR = "anotar"   # F03.1: candidato a captura explícita; quem decide é privacidade.decidir_captura
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,13 @@ def intencoes_candidatas(analise: AnaliseLexical) -> tuple[IntencaoCandidata, ..
         if not _pedido_atual(analise, e.inicio, e.gatilho):
             motivos = sorted(set(motivos) | {"sem_pedido_atual"})
         saida.append(IntencaoCandidata(TipoIntencao.BUSCAR, escopo, tuple(motivos)))
+    for e in analise.de(TipoEvidencia.PEDIDO_ANOTACAO):
+        # O escopo é a cláusula inteira depois do verbo (sem cortar em "sem/exceto": quem decide é a política).
+        escopo = analise.trecho(e.fim, analise.fim_da_clausula(e.inicio))
+        motivos = _impedimentos(analise, e.inicio, e.fim)
+        if not _pedido_atual(analise, e.inicio, e.gatilho):
+            motivos = sorted(set(motivos) | {"sem_pedido_atual"})
+        saida.append(IntencaoCandidata(TipoIntencao.ANOTAR, escopo, tuple(motivos)))
     leituras = analise.de(TipoEvidencia.PEDIDO_LEITURA)
     for i, t in enumerate(tokens):
         if not t.url:

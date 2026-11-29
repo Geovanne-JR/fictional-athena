@@ -26,7 +26,7 @@ ARQUIVO_RECURSOS = Path(__file__).with_name("recursos") / "lexico_pt_br.json"
 MAX_CARACTERES = 20_000  # acima disso a análise não sustenta autorização (fica incompleta)
 JANELA_NEGACAO = 4       # palavras entre "não" e o verbo que ele nega
 
-_LISTAS = ("pedido_busca", "pedido_leitura", "determinantes", "negacoes", "verbos_de_saida", "retratacoes",
+_LISTAS = ("pedido_busca", "pedido_leitura", "pedido_anotacao", "fatos_comuns", "temas_sensiveis", "determinantes", "negacoes", "verbos_de_saida", "retratacoes",
            "hipoteses", "condicionais_cordiais", "condicoes_futuras", "adverbios_futuros", "citacao_verbal",
            "aspas", "separadores_de_clausula", "prefixos_de_pedido", "molduras_infinitivo", "molduras_subjuntivo",
            "exclusoes_de_escopo", "referencias_indeterminadas")
@@ -38,6 +38,7 @@ _TOKEN = re.compile(rf"(?P<url>{URL})|\w+(?:[-'’]\w+)*|[^\w\s]|\n", re.I)
 class TipoEvidencia(StrEnum):
     PEDIDO_BUSCA = "pedido_busca"
     PEDIDO_LEITURA = "pedido_leitura"
+    PEDIDO_ANOTACAO = "pedido_anotacao"   # F03.1: "anota que ..."
     NEGACAO = "negacao"
     PROIBICAO = "proibicao"
     RETRATACAO = "retratacao"
@@ -263,9 +264,18 @@ def analisar(texto: str, recursos: Recursos | None = None) -> AnaliseLexical:
         add(TipoEvidencia.PEDIDO_BUSCA, ini, fim, g)
     for ini, fim, g in _casar(seq, tokens, L["pedido_leitura"]):
         add(TipoEvidencia.PEDIDO_LEITURA, ini, fim, g)
+    vistos_anotacao: set[int] = set()
+    for ini, fim, g in sorted(_casar(seq, tokens, L["pedido_anotacao"]), key=lambda m: (m[0], -(m[1] - m[0]))):
+        if ini in vistos_anotacao:
+            continue  # "anota aí" é UM pedido: fica a expressão mais longa em cada posição
+        vistos_anotacao.add(ini)
+        anterior = tokens[ini - 1] if ini > 0 else None
+        if anterior and anterior.clausula == tokens[ini].clausula and anterior.forma in determinantes:
+            continue  # "o registro", "a grava": substantivo, não pedido
+        add(TipoEvidencia.PEDIDO_ANOTACAO, ini, fim, g)
 
     negacoes = _casar(seq, tokens, L["negacoes"])
-    alvos_negaveis = L["verbos_de_saida"] + L["pedido_busca"] + L["pedido_leitura"]
+    alvos_negaveis = L["verbos_de_saida"] + L["pedido_busca"] + L["pedido_leitura"] + L["pedido_anotacao"]
     verbos = _casar(seq, tokens, alvos_negaveis)
     for ini, fim, g in negacoes:
         add(TipoEvidencia.NEGACAO, ini, fim, g)
