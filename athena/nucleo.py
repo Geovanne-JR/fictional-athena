@@ -69,6 +69,11 @@ RESPOSTA_RECUSADA = "Não anotei: {motivo}."
 RESPOSTA_FALHOU = "Tentei anotar, mas a gravação falhou; nada foi guardado."
 RESPOSTA_INDETERMINADA = "Tentei anotar, mas não consegui confirmar se ficou gravado."
 RESPOSTA_DESLIGADA = "Não anotei: a memória está desligada nesta configuração."
+MARCADOR_PEDIDO_DE_ANOTACAO = "[pedido de anotação]"   # o que fica no histórico e no diário, no lugar do fato
+# Pedido de anotar MISTURADO com outro pedido: o turno segue o fluxo normal (o outro pedido é atendido) e o
+# modelo só fica sabendo que nada foi anotado.
+AVISO_ANOTACAO_MISTA = ("ele também pediu para anotar algo, mas NADA foi gravado ({motivo}). Atenda o resto do "
+                        "pedido; não diga que anotou nem que vai lembrar.")
 MOTIVOS_DE_RECUSA = {
     "pergunta": "era uma pergunta, não um pedido", "negacao": "o pedido estava negado",
     "hipotese": "era hipotético", "condicao_posposta": "dependia de uma condição",
@@ -119,8 +124,8 @@ class Athena:
 
     def _capturar(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:
         decisao = privacidade.decidir_captura(texto, ctx)
-        if not decisao.pedido:
-            return None
+        if not decisao.pedido or decisao.motivo == "pedido_misto":
+            return None  # misto: o fluxo normal segue; o aviso vem de _aviso_de_anotacao_mista
         if not self.cfg.memoria_captura:  # memória desligada: nenhuma escrita, nem abertura do banco
             return RESPOSTA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada")
         if not decisao.permitido:
@@ -134,13 +139,16 @@ class Athena:
             arm.registro = self.registro  # o que a sessão já reconhece como protegido vale na gravação
             try:
                 r = arm.gravar_fato(decisao.fato, origem=texto, turno=ctx.id, canal=self.cfg.canal_memoria)
-            except Exception:  # noqa: BLE001 — erro depois de começar: pode ter havido COMMIT; conferir
-                gravado = arm.possui_fato(decisao.fato)
-                if gravado is True:
+            except Exception:  # noqa: BLE001 — erro depois de começar: pode ter havido COMMIT; conferir a AUTORIA
+                origem = arm.turno_de_origem(decisao.fato)
+                if origem == ctx.id:        # o fato existe e a origem é ESTE turno: a gravação aconteceu
                     r = Resultado("memoria", Desfecho.CONFIRMADO, {}, "verificado_apos_erro",
                                   evidencias=frozenset({"gravacao"}))
-                elif gravado is False:
+                elif origem == "":          # não existe: nada foi gravado
                     r = Resultado("memoria", Desfecho.FALHOU, {}, "erro_sem_gravacao")
+                elif origem is not None:    # existe, mas veio de outro turno: já estava anotado
+                    r = Resultado("memoria", Desfecho.CONFIRMADO, {"ja_existia": True}, "ja_existia",
+                                  evidencias=frozenset({"memoria_existente"}))
                 else:
                     return RESPOSTA_INDETERMINADA, Resultado("memoria", Desfecho.PENDENTE, {}, "indeterminado")
         if r.confirmado:
@@ -149,15 +157,26 @@ class Athena:
             return RESPOSTA_RECUSADA.format(motivo=MOTIVOS_DE_RECUSA.get(r.motivo, "o armazém recusou")), r
         return RESPOSTA_FALHOU, r
 
+    def _aviso_de_anotacao_mista(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:
+        decisao = privacidade.decidir_captura(texto, ctx)
+        if not (decisao.pedido and decisao.motivo == "pedido_misto"):
+            return None
+        motivo = MOTIVOS_DE_RECUSA["pedido_misto"] if self.cfg.memoria_captura else "a memória está desligada"
+        return (AVISO_ANOTACAO_MISTA.format(motivo=motivo),
+                Resultado("memoria", Desfecho.RECUSADO if self.cfg.memoria_captura else Desfecho.INDISPONIVEL, {},
+                          "pedido_misto" if self.cfg.memoria_captura else "memoria_desligada"))
+
     def _responder_captura(self, texto: str, resposta: str, r: Resultado, sinais, agora) -> Iterator[Evento]:
         """O turno de captura não chama o modelo: desfecho, resposta fixa, histórico e (se ligado) diário
-        sem o valor do fato."""
+        sem o valor do fato. No histórico também fica só o marcador: o fato não volta ao modelo por ali
+        (quem o traz de volta, se ligado, é a recuperação, pela barreira do armazém)."""
         yield Evento("desfecho", r.evento())
         yield Evento("texto", resposta)
-        self.memoria.adicionar_turno([{"role": "user", "content": texto}, {"role": "assistant", "content": resposta}])
+        self.memoria.adicionar_turno([{"role": "user", "content": MARCADOR_PEDIDO_DE_ANOTACAO},
+                                      {"role": "assistant", "content": resposta}])
         self.motor.salvar()
         if self.diario is not None:
-            self.diario.registrar(usuario="[pedido de anotação]", athena=resposta, sinais=sorted(sinais), avisos=[],
+            self.diario.registrar(usuario=MARCADOR_PEDIDO_DE_ANOTACAO, athena=resposta, sinais=sorted(sinais), avisos=[],
                                   estado=self.motor.resumo(agora), metricas={}, modelo="nucleo")
 
     def capacidades(self) -> tuple[fer.Capacidade, ...]:
@@ -223,6 +242,7 @@ class Athena:
         if captura is not None:
             yield from self._responder_captura(texto, *captura, sinais, agora)
             return
+        mista = self._aviso_de_anotacao_mista(texto, ctx)
         avisos = analisar_repeticao(
             self.memoria.ultimas_respostas(4),
             self.memoria.ultimas_perguntas(4) + [texto],
@@ -237,6 +257,10 @@ class Athena:
         resultados: list[Resultado] = []
         retidas: list[str] = []
         ja_buscado: dict = {}
+        if mista is not None:  # pedido misto: nada anotado; "anotei" continua exigindo gravação
+            avisos.append(mista[0])
+            resultados.append(mista[1])
+            yield Evento("desfecho", mista[1].evento())
         ancora = self._ancora_de_busca()
         # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
         seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)

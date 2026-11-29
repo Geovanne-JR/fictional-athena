@@ -363,14 +363,27 @@ class Armazem:
             raise
         return bool(linha) and hmac.compare_digest(linha[0], self._digest(valor))
 
-    def possui_fato(self, valor: str) -> bool | None:
-        """Conferência depois de um erro de captura: o fato está gravado? None = não deu para saber."""
+    def turno_de_origem(self, valor: str) -> str | None:
+        """Conferência depois de um erro de captura: o turno da origem do fato gravado com este valor,
+        "" se não há fato, None se não deu para saber. Só o turno de origem prova QUEM gravou."""
         if not self.aberto or not isinstance(valor, str):
             return None
+        db = self.db
         try:
-            return self._mesmo_valor(self.chave_do_fato(valor), valor)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                linha = _um(db.execute("SELECT f.digest, o.turno FROM fatos f JOIN origens o ON o.id = f.origem_id "
+                                       "WHERE f.chave=?", (normalizar(self.chave_do_fato(valor)),)))
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
         except sqlite3.Error:
             return None
+        if not linha:
+            return ""
+        return linha[1] if hmac.compare_digest(linha[0], self._digest(valor)) else None
 
     def _buscar(self, chave: str):
         n = normalizar(chave)

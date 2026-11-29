@@ -74,6 +74,8 @@ def fatos(pasta):
     ("anota: estou estudando grafos", "estou estudando grafos"),
     ("guarda que meu editor é o VS Code", "meu editor é o VS Code"),
     ("anota que estou estudando estruturas de dados e algoritmos", "estou estudando estruturas de dados e algoritmos"),
+    ("anota que estudo C++", "estudo C++"),
+    ("anota que estou lendo O Senhor dos Anéis", "estou lendo O Senhor dos Anéis"),
 ])
 def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     d = pv.decidir_captura(texto, pv.abrir_turno(texto, REG))
@@ -91,24 +93,28 @@ def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     ("você anota que estudo grafos?", "pergunta"),
     ("anota e guarda que estudo grafos", "pedidos_multiplos"),
     ("anota que estudo grafos. Pesquisa o placar", "pedido_misto"),
-    ("anota que estou estudando grafos e que trabalho com Java", "fato_composto"),
+    ("anota que estou estudando grafos e que trabalho com Java", "fatos_multiplos"),
     ("anota isso", "fato_nao_admitido"),
     ("anota que eu acho que vai chover", "fato_nao_admitido"),
     ("anota que gosto de pizza sem cebola", "negacao_no_fato"),
     ("anota que estou estudando para a cirurgia", "tema_sensivel"),
     ("anota que estou lendo sobre depressão", "tema_sensivel"),
-    ("anota que gosto de ir na igreja", "tema_sensivel"),
+    ("anota que estou estudando religião", "tema_sensivel"),
     ("anota que estou estudando Fulano Silva Souza", "dado_protegido"),
     ("anota que meu editor é o Fufu", "dado_protegido"),
     ("anota que " + "estudo muito " * 12, "fato_longo"),
     # revisão independente (Codex): frases que passavam na r1
     ("Exemplo de comando, anota que estudo grafos.", "preambulo"),
-    ("Anota que estudo grafos contanto que isso fique entre nós.", "fato_composto"),
+    ("Anota que estudo grafos contanto que isso fique entre nós.", "fato_com_local"),
     ("Anota que estudo grafos e trabalho com Java.", "fatos_multiplos"),
     ("anota que estudo grafos. Valeu", "fatos_multiplos"),
     ("Anota que uso insulina.", "fato_nao_admitido"),
     ("Anota que estudo na Escola Municipal Horizonte.", "fato_com_local"),
     ("anota que estudo grafos ou álgebra", "fato_composto"),
+    # segunda revisão (Codex)
+    ("Anota que estudo grafos, desenho mapas.", "fato_composto"),
+    ("Anota que estudo matemática na Escola Municipal Horizonte.", "fato_com_local"),
+    ("anota que estudo grafos e eu gosto de café", "fatos_multiplos"),
 ])
 def test_pedido_impedido_ou_fato_nao_comum_e_recusado(texto, motivo):
     d = pv.decidir_captura(texto, pv.abrir_turno(texto, REG))
@@ -282,7 +288,7 @@ def test_erro_sem_como_conferir_e_indeterminado(tmp_path, monkeypatch):
     a = athena(tmp_path)
     arm = a._armazem()
     monkeypatch.setattr(arm, "gravar_fato", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("x")))
-    monkeypatch.setattr(arm, "possui_fato", lambda *x, **k: None)
+    monkeypatch.setattr(arm, "turno_de_origem", lambda *x, **k: None)
     texto, desfechos, _, _ = falar(a, PEDIDO)
     assert desfechos[0]["desfecho"] == "pendente" and texto == nucleo.RESPOSTA_INDETERMINADA
 
@@ -353,3 +359,46 @@ def test_recurso_sem_as_listas_da_memoria_continua_valido(tmp_path):
     rec = lexico.validar_recursos(dados)
     assert rec.disponivel and rec.listas["pedido_anotacao"] == ()
     assert lexico.analisar("pesquisa grafos", rec).de(lexico.TipoEvidencia.PEDIDO_BUSCA)
+
+
+# ═════════ segunda revisão (Codex): autoria, histórico e pedido misto ═════════
+def test_erro_com_fato_gravado_por_outro_turno_nao_vira_anotado(tmp_path, monkeypatch):
+    a = athena(tmp_path)
+    falar(a, PEDIDO)                                            # gravado num turno anterior
+    arm = a._armazem()
+    monkeypatch.setattr(arm, "gravar_fato", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("antes da escrita")))
+    texto, desfechos, _, _ = falar(a, PEDIDO)
+    assert desfechos[0]["motivo"] == "ja_existia" and texto == nucleo.RESPOSTA_JA_EXISTIA
+
+
+def test_erro_sem_fato_e_falha(tmp_path, monkeypatch):
+    a = athena(tmp_path)
+    arm = a._armazem()
+    monkeypatch.setattr(arm, "gravar_fato", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    texto, desfechos, _, _ = falar(a, PEDIDO)
+    assert desfechos[0]["motivo"] == "erro_sem_gravacao" and texto == nucleo.RESPOSTA_FALHOU
+
+
+def test_turno_de_origem_identifica_quem_gravou(tmp_path):
+    arm = pe.Armazem(tmp_path, REG)
+    assert arm.turno_de_origem(FATO) == ""
+    arm.gravar_fato(FATO, origem=PEDIDO, turno="ab12")
+    assert arm.turno_de_origem(FATO) == "ab12"
+
+
+@pytest.mark.parametrize("pedido", [PEDIDO, "anota que estou fazendo terapia", "não anota que estudo grafos"])
+def test_historico_guarda_marcador_e_nao_o_pedido(tmp_path, pedido):
+    a = athena(tmp_path)
+    falar(a, pedido)
+    historico = json.dumps(a.memoria.mensagens(), ensure_ascii=False)
+    assert "estruturas" not in historico and "terapia" not in historico and "grafos" not in historico
+    assert nucleo.MARCADOR_PEDIDO_DE_ANOTACAO in historico
+
+
+@pytest.mark.parametrize("captura", [False, True])
+def test_pedido_misto_nao_toma_o_turno(tmp_path, captura):
+    a = athena(tmp_path, captura=captura, resposta="Anotei e pesquisei.")
+    texto, desfechos, contexto, _ = falar(a, "Anota que estudo grafos. Pesquisa grafos.")
+    assert contexto is not None and "NADA foi gravado" in contexto        # o modelo atende o resto
+    assert desfechos[0]["nome"] == "memoria" and desfechos[0]["desfecho"] in ("recusado", "indisponivel")
+    assert not fatos(tmp_path) and "Anotei" not in texto                   # "anotei" sem gravação: retido

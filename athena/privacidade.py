@@ -771,6 +771,7 @@ def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | Contex
 #  5. Captura explícita (F03.1, r2 depois da revisão independente)
 # ─────────────────────────────────────────────────────────────
 MAX_FATO = 100   # fato comum é curto; o resto é recusado
+MAX_PALAVRAS_COMPLEMENTO = 8   # complemento = um sintagma curto ("estruturas de dados e algoritmos")
 _IMPEDE_ESCRITA = frozenset({
     lexico.TipoEvidencia.HIPOTESE, lexico.TipoEvidencia.CONDICAO_FUTURA, lexico.TipoEvidencia.TEMPO_FUTURO,
     lexico.TipoEvidencia.RETRATACAO, lexico.TipoEvidencia.CITACAO, lexico.TipoEvidencia.PROIBICAO})
@@ -856,6 +857,18 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
         complemento = palavras[len(moldura):]
         if not complemento:
             return DecisaoCaptura(True, motivo="fato_vazio")
+        # r3 (2ª revisão): o complemento é UM sintagma simples. Sem pontuação interna (vírgula separa
+        # proposições: "estudo grafos, desenho mapas"), curto, sem lugar em posição nenhuma e sem outro
+        # verbo de início de proposição. Limite: sem análise sintática; o que sobra é um sintagma livre curto.
+        corpo = fato[:-1] if fato[-1:] in ".!" else fato
+        if any(not (c.isalnum() or c.isspace() or c in "-'’+#") for c in corpo[len(" ".join(palavras[:len(moldura)])):]):
+            return DecisaoCaptura(True, motivo="fato_composto")
+        if len(complemento) > MAX_PALAVRAS_COMPLEMENTO:
+            return DecisaoCaptura(True, motivo="fato_longo")
+        if any(p in _LOCATIVOS for p in complemento):
+            return DecisaoCaptura(True, motivo="fato_com_local")
+        if any(p in _INICIO_DE_PROPOSICAO for p in complemento[1:]):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")
         if any(p in _CONECTIVOS for p in complemento):
             return DecisaoCaptura(True, motivo="fato_composto")
         if any(tuple(palavras[k:k + len(m)]) == m for m in listas["fatos_comuns"] for k in range(1, len(palavras))
