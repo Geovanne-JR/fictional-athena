@@ -111,24 +111,32 @@ PAUSA_WAL_S = 0.02
 
 def _ativar_wal(db: sqlite3.Connection) -> None:
     """Liga o WAL (persistente no arquivo). F01.2 r5: na PRIMEIRA criação do banco, processos que
-    abrem juntos disputam a escalada de trava para trocar o modo de diário; para evitar deadlock, o
-    SQLite devolve SQLITE_BUSY ("database is locked") NA HORA, sem chamar o busy handler, e o
-    `busy_timeout` não ajuda (falha intermitente de `test_primeira_inicializacao_concorrente`, ~5%
-    no Windows). Só esse BUSY é repetido, dentro do MESMO orçamento de espera da seção crítica
-    (`ESPERA_TRAVA_MS`); outro erro sobe na hora e o orçamento esgotado também. Banco já em WAL não
-    disputa nada. Se o modo resultante não for WAL, o armazém não abre (as garantias I5/I6 dependem dele)."""
+    abrem juntos disputam a troca do modo de diário e uma das conexões recebe SQLITE_BUSY ("database
+    is locked") em milissegundos, muito antes do `busy_timeout` de 10 s (medido; explicação mais
+    provável: o SQLite não espera no busy handler para evitar deadlock na escalada de trava). Falha
+    intermitente de `test_primeira_inicializacao_concorrente`, ~5% no Windows. Só SQLITE_BUSY (código
+    primário) é repetido, e nenhuma tentativa espera além do orçamento `ESPERA_TRAVA_MS`, contado à
+    parte da seção crítica que vem depois; outro erro sobe na hora. Banco já em WAL não disputa nada.
+    Se o modo resultante não for WAL, o armazém não abre (as garantias I5/I6 dependem dele)."""
     if str(_um(db.execute("PRAGMA journal_mode"))[0]).lower() == "wal":
         return
     prazo = time.monotonic() + ESPERA_TRAVA_MS / 1000
-    while True:
-        try:
-            modo = str(_um(db.execute("PRAGMA journal_mode=WAL"))[0]).lower()
-            break
-        except sqlite3.OperationalError as exc:
-            ocupado = "locked" in str(exc).lower() or "busy" in str(exc).lower()
-            if not ocupado or time.monotonic() >= prazo:
-                raise
-            time.sleep(PAUSA_WAL_S)
+    try:
+        while True:
+            saldo_ms = int((prazo - time.monotonic()) * 1000)
+            db.execute(f"PRAGMA busy_timeout={max(saldo_ms, 0)}")  # nenhuma tentativa espera além do orçamento
+            try:
+                modo = str(_um(db.execute("PRAGMA journal_mode=WAL"))[0]).lower()
+                break
+            except sqlite3.OperationalError as exc:
+                # Só SQLITE_BUSY (código primário) é repetido; SQLITE_LOCKED, E/S etc. sobem na hora.
+                if (getattr(exc, "sqlite_errorcode", 0) & 0xFF) != sqlite3.SQLITE_BUSY:
+                    raise
+                if time.monotonic() + PAUSA_WAL_S >= prazo:
+                    raise
+                time.sleep(PAUSA_WAL_S)
+    finally:
+        db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
     if modo != "wal":
         raise ErroArmazem(f"modo de diário WAL indisponível ({modo})")
 
@@ -157,12 +165,16 @@ class Armazem:
         modo = "ro" if somente_leitura else "rwc"
         db = sqlite3.connect(f"file:{self.pasta / 'memoria.db'}?mode={modo}", uri=True, isolation_level=None,
                              timeout=ESPERA_TRAVA_MS / 1000, check_same_thread=False)
-        db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
-        db.execute("PRAGMA foreign_keys=ON")
-        if not somente_leitura:
-            _ativar_wal(db)
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("PRAGMA secure_delete=ON")
+        try:
+            db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
+            db.execute("PRAGMA foreign_keys=ON")
+            if not somente_leitura:
+                _ativar_wal(db)
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("PRAGMA secure_delete=ON")
+        except BaseException:
+            db.close()  # r5: configuração falhou → a conexão não fica aberta sem dono
+            raise
         return db
 
     def _caminho_chave(self) -> Path:

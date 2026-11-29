@@ -119,4 +119,8 @@ O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outr
 
 **Testes** (`tests/test_persistencia_r5.py`): BUSY injetado repetido e aberto; banco em WAL sem disputa; outro erro sobe; orçamento esgotado não abre nem cria chave; modo diferente de WAL fecha; 8 threads e 5 × 6 processos inicializando juntos com uma chave só. Contra o código anterior, 4 falham (inclusive o de threads). Estresse: 150 rodadas de 6 processos, 0 falhas (antes 7).
 
-**Fronteira:** muda só a abertura do armazém; I1–I8 e o formato do banco ficam iguais. Pendente: revisão independente e auditoria antes de valer como F01.2 consolidada.
+**Medição (código anterior, 200 rodadas de 6 processos):** 10 falhas, todas `SQLITE_BUSY` (código 5), em 1–9 ms — muito antes do `busy_timeout` de 10 s. Logo, o busy handler não espera nesse caso; a explicação mais provável é a regra do SQLite de não esperar na escalada de trava para evitar deadlock.
+
+**Revisão independente (Codex, somente leitura, material embutido):** "aprovar com ressalvas", sem bloqueador. Ressalvas atendidas: (1) classificação pelo código primário (`sqlite_errorcode & 0xFF == SQLITE_BUSY`), não pelo texto — `SQLITE_LOCKED`, E/S e erro sem código sobem na primeira tentativa; (2) nenhuma tentativa espera além do saldo do orçamento (o `busy_timeout` de cada tentativa é o saldo e é restaurado ao sair; WAL e a seção crítica têm orçamentos separados); (3) a conexão é fechada se a configuração falhar; (4) diagnóstico apoiado em medição. Testes acrescentados: `SQLITE_LOCKED`/E/S/sem código, `busy_timeout` restaurado, conexão fechada, orçamento curto respeitado (< 1 s), `verificar` em `mode=ro` sem troca de modo e sem escrita, e `synchronous=FULL`/`secure_delete` efetivos após abertura concorrente.
+
+**Fronteira:** muda só a abertura do armazém; I1–I8 e o formato do banco ficam iguais. Pendente: auditoria antes de valer como F01.2 consolidada.
