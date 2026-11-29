@@ -19,7 +19,7 @@ from .cerebro import Cerebro, Evento
 from .config import CHAVES_DA_ATHENA, Config
 from .estado import VERSOES_EXPRESSIVAS, VERSOES_V04, MotorEmocional, avaliar_contexto, eh_despedida
 from .memoria import Diario, MemoriaCurta
-from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
+from .resultado import DESCRICAO_CATEGORIA, Desfecho, FontesDoTurno, Resultado, RetencaoDaRodada
 from .prompt import (analisar_repeticao, aviso_regras, avisos_de_capacidade, avisos_v04, bloco_contexto, dado_volatil,
                      define_regra, exige_pergunta, fechamentos_repetidos, intencoes_repetidas, montar_system,
                      pede_atualidade, revoga_regras,
@@ -54,12 +54,34 @@ AVISO_SEM_INTERNET = (
     "a internet está desligada nesta sessão: você não consegue pesquisar agora. Não diga que pesquisou nem "
     "invente valores atuais; se o dado muda, diga que não tem como conferir."
 )
+# Piloto F02: pesquisa existe na config, mas o modo offline (ou o ambiente) impediu a busca. Nada saiu.
+AVISO_BUSCA_INDISPONIVEL = (
+    "a pesquisa não está disponível agora (modo offline) e nada foi enviado. Não diga que pesquisou; responda "
+    "com o que sabe, deixando claro que não conferiu; se o dado muda, diga que não tem como conferir."
+)
+AVISO_CAPACIDADES_PILOTO = (
+    "capacidades desta sessão: pesquisa na web só por busca (títulos e trechos curtos; você não abre nem lê páginas), "
+    "sem outras ferramentas, sem acesso a arquivos e sem memória entre conversas. Só diga que pesquisou quando houver "
+    "resultado de busca neste turno."
+)
 AVISO_SEGUIMENTO = "ele está perguntando sobre o mesmo assunto da busca anterior."
 AVISO_VOLATIL = (
     "é um dado que muda (cotação, placar): diga de onde é (o site) e de quando é o valor (horário ou data "
     "que a fonte informa; se ela não informar, diga isso) e, em cotação, a modalidade (comercial, turismo) "
     "só se a fonte disser."
 )
+
+
+# Piloto F02 (achado do experimento r6): "tenta de novo" depois de uma busca não buscava, e ela dizia
+# que tinha tentado. Com a pesquisa liberada, o pedido explícito de nova tentativa busca de novo,
+# ancorado no assunto da busca anterior. Só imperativo: "tentei de novo" e "vou tentar de novo" não.
+_NOVA_TENTATIVA = re.compile(r"\b(tenta|tente|pesquisa|pesquise|procura|procure|busca|busque|olha|confere)"
+                             r"( (ai|ae|la|pra mim))? (de novo|outra vez|novamente|mais uma vez)\b")
+
+
+def pede_nova_tentativa(texto: str) -> bool:
+    from .prompt import _norm
+    return bool(_NOVA_TENTATIVA.search(_norm(texto)))
 
 
 class Athena:
@@ -73,7 +95,11 @@ class Athena:
         self.system = {"role": "system", "content": montar_system(cfg)}
         self.perfil = cfg.arquivo_perfil.read_text(encoding="utf-8")
         self.pensar = cfg.pensar
-        self.ferramentas = fer.esquemas() if cfg.ferramentas_ativas else None
+        # Piloto de pesquisa F02: capacidades escolhidas na config (None = fundação, todas). A política vai
+        # no contexto de cada turno e é conferida no executor e no portão, não só no que o modelo vê.
+        self.politica = cfg.politica_turno()
+        caps = self.politica.capacidades if self.politica is not None else None
+        self.ferramentas = (fer.esquemas(caps) or None) if cfg.ferramentas_ativas else None
         self._regras: list[str] = []  # v04: regras temporárias dele nesta conversa (só RAM)
         # Privacidade das buscas (decisão 008): o perfil não vai mais pra quem escreve a
         # consulta; só a cidade, e só em pergunta que depende de lugar. E o buscador
@@ -87,7 +113,10 @@ class Athena:
 
     def capacidades(self) -> tuple[fer.Capacidade, ...]:
         """Self-Awareness mínima: o que existe e está ligado agora (não é permissão)."""
-        return fer.capacidades(bool(self.ferramentas))
+        return fer.capacidades(bool(self.ferramentas), self.politica.capacidades if self.politica else None)
+
+    def _liberada(self, nome: str) -> bool:
+        return bool(self.ferramentas) and (self.politica is None or nome in self.politica.capacidades)
 
     def _ancora_de_busca(self) -> dict | None:
         """Argumentos da última busca nos últimos turnos (consulta escrita por nós, nunca
@@ -134,7 +163,8 @@ class Athena:
         except Exception:  # noqa: BLE001 — reconhecimento falhou: o turno abaixo sai fechado
             pass
         # 2º o contexto explícito e imutável do turno: autorização vale só para esta mensagem.
-        ctx = privacidade.abrir_turno(texto, self.registro)
+        ctx = (privacidade.abrir_turno(texto, self.registro) if self.politica is None  # fundação: chamada igual
+               else privacidade.abrir_turno(texto, self.registro, self.politica))
         try:
             yield from self._turno(texto, ctx)
         finally:
@@ -166,9 +196,16 @@ class Athena:
         ja_buscado: dict = {}
         ancora = self._ancora_de_busca()
         # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
-        seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)
-        busca_automatica = bool(self.ferramentas) and (pede_atualidade(texto) or seguimento)
-        if not self.ferramentas and pede_atualidade(texto):
+        seguimento = self._liberada("buscar_web") and ancora is not None and (
+            pergunta_de_seguimento(texto) or (self.politica is not None and pede_nova_tentativa(texto)))
+        busca_automatica = self._liberada("buscar_web") and (pede_atualidade(texto) or seguimento)
+        # Piloto F02: fontes numeradas a partir do que a busca devolveu; a conversa já mostrada (fala dele,
+        # respostas conferidas, resultados anteriores) conta como origem conhecida de links.
+        fontes = None
+        if self.politica is not None and self.politica.referencias and self._liberada("buscar_web"):
+            fontes = FontesDoTurno([texto, *(m["content"] for m in self.memoria.mensagens()
+                                             if isinstance(m.get("content"), str))])
+        if not self._liberada("buscar_web") and pede_atualidade(texto):
             avisos.append(AVISO_SEM_INTERNET)
         if busca_automatica and not ctx.valido:
             avisos.append(AVISO_BUSCA_RECUSADA)  # sem proteção, nada sai; nem gera a consulta
@@ -204,11 +241,15 @@ class Athena:
             chamada = {"role": "assistant", "content": "",
                        "tool_calls": [{"function": {"name": "buscar_web", "arguments": args}}]}
             r = self._executar("buscar_web", args, ja_buscado, ctx)
+            if fontes is not None:
+                r = fontes.registrar(r)
             resultados.append(r)
             yield Evento("desfecho", r.evento())
             busca_feita = [chamada, {"role": "tool", "content": r.para_modelo(), "tool_name": "buscar_web"}]
             if r.desfecho == Desfecho.RECUSADO:
                 avisos.append(AVISO_BUSCA_RECUSADA)
+            elif r.desfecho == Desfecho.INDISPONIVEL:
+                avisos.append(AVISO_BUSCA_INDISPONIVEL)
             elif not r.confirmado:
                 avisos.append(AVISO_BUSCA_FALHOU)
             else:
@@ -217,6 +258,8 @@ class Athena:
                     avisos.append(AVISO_SEGUIMENTO)
                 if dado_volatil(texto) or dado_volatil(consulta):
                     avisos.append(AVISO_VOLATIL)
+        if self.politica is not None and self._liberada("buscar_web"):
+            avisos.append(AVISO_CAPACIDADES_PILOTO)
         if self.cfg.personalidade == "v03":  # F02 (laboratório): Appraiser → calibração → diretiva compacta
             avisos += avisos_de_capacidade(texto)
             self.motor.calibrar(avaliar_contexto(texto), agora)
@@ -250,7 +293,7 @@ class Athena:
             resposta, chamadas = "", []
             # Fronteira de exibição: a rodada inteira fica retida; no fim é sanitizada e conferida
             # (alegação sem evidência até aqui não sai, nem em rodada intermediária).
-            filtro = RetencaoDaRodada(resultados, lambda t: privacidade.sanitizar_saida(t, self.registro))
+            filtro = RetencaoDaRodada(resultados, lambda t: privacidade.sanitizar_saida(t, self.registro), fontes)
             for ev in self.cerebro.conversar(mensagens, self.ferramentas, self.pensar):
                 if ev.tipo == "texto":
                     resposta += ev.dado
@@ -265,6 +308,14 @@ class Athena:
                     yield ev
             if pronto := filtro.liberar():
                 yield Evento("texto", pronto)
+            rodape = ""
+            if fontes is not None and not chamadas and filtro.exibido and not filtro.falhou:
+                try:  # lista montada dos resultados recebidos; título externo também passa pela sanitização
+                    rodape = privacidade.sanitizar_saida(fontes.rodape(filtro.exibido), self.registro)
+                except Exception:  # noqa: BLE001 — sem lista é melhor que lista não conferida
+                    rodape = ""
+                if rodape:
+                    yield Evento("texto", rodape)
             retidas += filtro.retidas
             if filtro.falhou:
                 retidas.append("verificação")
@@ -275,18 +326,20 @@ class Athena:
                 repetiu_vazia = True
                 continue
 
-            msg = {"role": "assistant", "content": filtro.exibido}  # histórico = o que ele de fato viu
+            msg = {"role": "assistant", "content": filtro.exibido + rodape}  # histórico = o que ele de fato viu
             if chamadas:
                 msg["tool_calls"] = [{"function": {"name": c.nome, "arguments": c.argumentos}} for c in chamadas]
             enviadas.append(msg)
             turno.append(msg)
             if not chamadas:
-                resposta_final = filtro.exibido
+                resposta_final = filtro.exibido + rodape
                 break
             for c in chamadas:
                 yield self._evento_ferramenta(c.nome, c.argumentos, ctx)
                 if self.ferramentas:
                     r = self._executar(c.nome, c.argumentos, ja_buscado, ctx)
+                    if fontes is not None:
+                        r = fontes.registrar(r)
                 else:  # ferramentas desligadas: o pedido do modelo não vira efeito
                     r = Resultado(fer.nome_registrado(c.nome), Desfecho.NAO_TENTADO, {}, "ferramentas_desligadas")
                 resultados.append(r)
@@ -327,4 +380,3 @@ class Athena:
         """Salva o estado e libera a VRAM."""
         self.motor.salvar()
         return self.cerebro.descarregar()
-

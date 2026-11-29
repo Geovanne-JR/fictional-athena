@@ -491,9 +491,10 @@ class Vigencia:
     def ativa(self) -> bool:
         return self._ativa and time.monotonic() < self.expira
 
-    def iniciar_tentativa(self) -> bool:
+    def iniciar_tentativa(self, limite: int | None = None) -> bool:
+        """`limite` (piloto F02): teto de efeitos admitidos no turno, conferido sob a mesma trava."""
         with self._trava:
-            if not self.ativa:
+            if not self.ativa or (limite is not None and self.tentativas >= limite):
                 return False
             self.tentativas += 1
             self.em_andamento += 1
@@ -548,6 +549,26 @@ class DiarioDeEfeitos:
 
 
 @dataclass(frozen=True)
+class PoliticaTurno:
+    """Capacidades liberadas por configuração (piloto de pesquisa F02, laboratório). Vai junto com o
+    contexto do turno até as fronteiras de efeito: o executor confere a ferramenta; o portão confere
+    destino, tipo de efeito e teto. Não concede nada além do que o Privacy Core já permite.
+    Sem política (None), vale o comportamento da fundação."""
+    capacidades: frozenset[str] = frozenset()      # ferramentas que o executor aceita
+    efeitos: frozenset[str] = frozenset()          # tipos de efeito externo admitidos: busca | http | dns
+    destinos: frozenset[str] = frozenset()         # destinos de busca permitidos (sem reserva para outro)
+    hosts_dns: frozenset[str] = frozenset()        # únicos nomes que o portão resolve (transporte restrito)
+    max_operacoes: int | None = None               # teto de efeitos externos admitidos no turno
+    max_consulta: int = MAX_CONSULTA
+    rede_real: bool = False                        # False: só transporte simulado (laboratório)
+    referencias: bool = False                      # fontes numeradas a partir dos resultados recebidos
+    transporte_busca: object = field(default=None, repr=False, compare=False)  # simulação: f(consulta, categoria)
+
+    def permite_efeito(self, tipo: str) -> bool:
+        return tipo in self.efeitos
+
+
+@dataclass(frozen=True)
 class ContextoTurno:
     id: str
     registro: RegistroPrivacidade = field(repr=False)
@@ -559,6 +580,7 @@ class ContextoTurno:
     excluidos: frozenset[str] = field(default_factory=frozenset, repr=False)  # chaves excluídas explicitamente
     excluidos_palavras: str = field(default="", repr=False)                    # " palavras excluídas "
     efeitos: DiarioDeEfeitos | None = field(default=None, repr=False, compare=False)
+    politica: PoliticaTurno | None = field(default=None, repr=False, compare=False)  # None = fundação
 
     def para_operacao(self) -> ContextoTurno:
         """Mesmo turno (mesma vigência, permissões e id), com diário de efeitos próprio."""
@@ -604,21 +626,27 @@ class ContextoTurno:
         return tuple(p.url for p in self.permissoes if p.escopo == "url" and self.vigente)
 
 
-def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None) -> ContextoTurno:
-    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo)
+def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None,
+                     politica: PoliticaTurno | None = None) -> ContextoTurno:
+    # A política continua no contexto fechado: fechar nunca pode AMPLIAR as capacidades.
+    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo,
+                         politica=politica)
 
 
-def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTurno:
+def abrir_turno(texto: str, registro: RegistroPrivacidade | None,
+                politica: PoliticaTurno | None = None) -> ContextoTurno:
     """Contexto imutável do turno. Qualquer falha devolve contexto FECHADO."""
+    if politica is not None and not isinstance(politica, PoliticaTurno):
+        return contexto_fechado("politica_invalida", None, PoliticaTurno())  # política ilegível: nada liberado
     if not isinstance(registro, RegistroPrivacidade):
-        return contexto_fechado("registro_indisponivel")
+        return contexto_fechado("registro_indisponivel", None, politica)
     try:
         registro = registro.aprender(texto)
         analise = lexico.analisar(texto)
         impedimentos: list[str] = []
         if not analise.disponivel:
             # R56: sem vocabulário obrigatório, a conversa local segue, mas nada sai neste turno.
-            return contexto_fechado("lexico_indisponivel", registro)
+            return contexto_fechado("lexico_indisponivel", registro, politica)
         if not analise.completa:
             impedimentos.append("mensagem_longa_demais")
         excl = roteador.exclusoes(analise)
@@ -646,9 +674,10 @@ def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTur
             permissoes, impedimentos = [], [*impedimentos, "exclusao_indeterminada"]
         return ContextoTurno(secrets.token_hex(4), registro, tuple(permissoes), tuple(sorted(set(impedimentos))),
                              excluidos=frozenset(excluidos),
-                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "")
+                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "",
+                             politica=politica)
     except Exception:  # noqa: BLE001 — qualquer falha aqui fecha, nunca abre
-        return contexto_fechado("classificacao_falhou", registro)
+        return contexto_fechado("classificacao_falhou", registro, politica)
 
 
 # ─────────────────────────────────────────────────────────────

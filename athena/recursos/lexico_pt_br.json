@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-r3+f02lab-2026-11-28-h1",
+  "versao": "f01.1-r3+f02lab-2026-11-29-h2",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -336,6 +336,21 @@
       "dei uma olhada aqui",
       "achei aqui",
       "encontrei aqui"
+    ],
+    "tentativa": [
+      "tentei pesquisar",
+      "tentei buscar",
+      "tentei procurar",
+      "tentei achar",
+      "tentei encontrar",
+      "tentei consultar",
+      "tentei olhar",
+      "tentei dar uma olhada",
+      "tentei de novo",
+      "tentei mais uma vez",
+      "tentei outra vez",
+      "tentei novamente",
+      "tentei acessar"
     ]
   },
   "prefixos_de_pedido": [

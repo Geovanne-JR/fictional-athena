@@ -24,6 +24,12 @@ Limites conhecidos (não prometer mais do que isto; ver docs/decisoes/propostas)
   (registro por identidade + impressão dos campos). Não protege contra código Python
   arbitrário com acesso ao processo; protege as interfaces normais e chamadas diretas.
 - Nada aqui protege contra quem já controla o sistema (DNS, hosts, root).
+- Piloto F02 (PoliticaTurno): a política limita o que o PORTÃO admite (tipo de efeito, destino,
+  teto de operações). O primp (transporte do ddgs, em Rust) abre os próprios sockets, fora do
+  Python: resolve o DNS sozinho, segue até 20 redirecionamentos e lê proxy do ambiente e do
+  registro do Windows. Por isso o piloto NÃO usa o ddgs: usa o transporte restrito
+  (`liberar_endereco_de_busca` + `tentativa_https` aqui; cliente httpx em ferramentas.py), que
+  conecta ao IP validado por este portão, com o nome aprovado no Host/SNI/certificado.
 """
 from __future__ import annotations
 
@@ -56,6 +62,10 @@ _SELO = object()
 class ErroPortao(Exception):
     """Transporte chamado sem liberação válida. Não é RuntimeError de propósito: os laços de
     reserva do buscador tratam RuntimeError como "tente de novo", e isto nunca pode ser isso."""
+
+    def __init__(self, mensagem: str = "", motivo: str = ""):
+        super().__init__(mensagem)
+        self.motivo = motivo  # rótulo estável (piloto F02: efeito/destino não autorizado, limite)
 
 
 @dataclass(frozen=True)
@@ -96,13 +106,41 @@ class UrlLiberada:
             raise ErroPortao("URL sem liberação do portão")
 
 
+# Piloto F02: destino HTTPS da busca, fixado no código (método, host, porta e caminho). Nada vem do
+# modelo, da config ou do resultado.
+DESTINOS_HTTPS = {"duckduckgo": ("html.duckduckgo.com", 443, "/html/")}
+
+
+@dataclass(frozen=True, eq=False)
+class EnderecoBusca:
+    """Destino da busca já resolvido e validado pelo portão (piloto F02). O transporte conecta ao
+    `ip` escolhido aqui, sem nova resolução, e apresenta `host` no Host, no SNI e na validação do
+    certificado. Vale só para a consulta, o turno e o contexto em que foi emitido."""
+    host: str
+    porta: int
+    caminho: str
+    ip: str = field(repr=False)
+    enderecos: tuple[str, ...] = field(repr=False)
+    consulta: ConsultaLiberada | None = field(default=None, repr=False)
+    turno: str = ""
+    ctx: ContextoTurno | None = field(default=None, repr=False)
+    selo: object = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if self.selo is not _SELO:
+            raise ErroPortao("endereço sem liberação do portão")
+
+
 _EMITIDAS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 _TRAVA_EMITIDAS = threading.Lock()
 
 
-def _impressao(lib: ConsultaLiberada | UrlLiberada) -> tuple:
+def _impressao(lib: ConsultaLiberada | UrlLiberada | EnderecoBusca) -> tuple:
     if isinstance(lib, ConsultaLiberada):
         return ("consulta", lib.texto, lib.destino, lib.turno, id(lib.ctx))
+    if isinstance(lib, EnderecoBusca):
+        return ("endereco", lib.host, lib.porta, lib.caminho, lib.ip, lib.enderecos, id(lib.consulta), lib.turno,
+                id(lib.ctx))
     return ("url", lib.url, lib.host, lib.enderecos, lib.turno, id(lib.ctx))
 
 
@@ -148,7 +186,14 @@ def _admitir(ctx: object, tipo: str) -> Iterator[None]:
         raise ErroPortao("efeito externo sem turno vigente")
     if ctx.efeitos is None:  # r5: sem diário de operação não há efeito (nada sai sem ser contado)
         raise ErroPortao("efeito externo fora de uma operação com diário")
-    if not ctx.vigencia.iniciar_tentativa():
+    politica = ctx.politica
+    if politica is not None and not politica.permite_efeito(tipo):  # piloto: só o tipo liberado na config
+        raise ErroPortao("tipo de efeito não liberado", motivo="efeito_nao_autorizado")
+    limite = politica.max_operacoes if politica is not None else None
+    # sem teto, a chamada fica igual à da fundação
+    if not (ctx.vigencia.iniciar_tentativa(limite) if limite is not None else ctx.vigencia.iniciar_tentativa()):
+        if ctx.vigencia.ativa and limite is not None:
+            raise ErroPortao("limite de operações do turno", motivo="limite_de_operacoes")
         raise ErroPortao("efeito externo sem turno vigente")
     item = ctx.efeitos.iniciar(tipo)
     ok = False
@@ -166,8 +211,41 @@ def tentativa(lib: object, ctx: object) -> Iterator[str]:
     HTTP, cada leitura de enriquecimento): revalida a liberação e passa pela admissão única."""
     tipo = ConsultaLiberada if isinstance(lib, ConsultaLiberada) else UrlLiberada
     _consumir(lib, tipo, ctx)
+    politica = ctx.politica
+    if politica is not None and tipo is ConsultaLiberada and lib.destino not in politica.destinos:
+        raise ErroPortao("destino de busca não liberado", motivo="destino_nao_autorizado")
     with _admitir(ctx, "busca" if tipo is ConsultaLiberada else "http"):
         yield lib.texto if tipo is ConsultaLiberada else lib.url
+
+
+@contextmanager
+def tentativa_https(endereco: object, ctx: object) -> Iterator[tuple[EnderecoBusca, str]]:
+    """Antes da requisição HTTPS do piloto: revalida o endereço E a consulta a que ele pertence e
+    admite UM efeito "busca" (a requisição). Devolve o endereço e o texto liberado da consulta."""
+    end = _consumir(endereco, EnderecoBusca, ctx)
+    consulta = _consumir(end.consulta, ConsultaLiberada, ctx)
+    politica = ctx.politica
+    if politica is None or consulta.destino not in politica.destinos or DESTINOS_HTTPS.get(consulta.destino) != (
+            end.host, end.porta, end.caminho):
+        raise ErroPortao("destino de busca não liberado", motivo="destino_nao_autorizado")
+    with _admitir(ctx, "busca"):
+        yield end, consulta.texto
+
+
+_PROXY_EXTRA = ("DDGS_PROXY", "PRIMP_PROXY")
+
+
+def proxies_do_ambiente() -> tuple[str, ...]:
+    """Esquemas com proxy configurado (variáveis de ambiente e, no Windows, o registro), sem o valor.
+    O primp os usaria por conta própria; o piloto fecha se houver algum (não sabe para onde iria)."""
+    import os
+    import urllib.request
+    try:
+        achados = set(urllib.request.getproxies())
+    except Exception:  # noqa: BLE001 — não deu para saber: trata como se houvesse
+        return ("indeterminado",)
+    achados |= {nome.lower() for nome in _PROXY_EXTRA if os.environ.get(nome)}
+    return tuple(sorted(achados - {"no"}))
 
 
 # ─────────────────────────────────────────────────────────────
@@ -176,6 +254,12 @@ def tentativa(lib: object, ctx: object) -> Iterator[str]:
 def liberar_consulta(consulta: object, ctx: object, destino: str) -> ConsultaLiberada | Recusa:
     if destino not in DESTINOS_BUSCA:
         return Recusa("destino_desconhecido", tipo="destino")
+    politica = ctx.politica if isinstance(ctx, ContextoTurno) else None
+    if politica is not None:  # piloto: destino e tamanho decididos pela config, antes do Privacy Core
+        if destino not in politica.destinos or not politica.permite_efeito("busca"):
+            return Recusa("destino_nao_autorizado", tipo="destino")
+        if isinstance(consulta, str) and len(consulta) > politica.max_consulta:
+            return Recusa("consulta_grande_demais", tipo="destino")  # tamanho da config, não privacidade
     decisao = privacidade.decidir_consulta(consulta, ctx)
     if not decisao.permitido:
         return Recusa(decisao.motivo, decisao.removidos)
@@ -232,7 +316,11 @@ def ip_publico(endereco: str) -> bool:
 
 def resolver(host: str, porta: int, ctx: ContextoTurno) -> tuple[str, ...]:
     """Consulta DNS. A admissão está AQUI, na fronteira que resolve (F01.1 r5): chamada direta
-    sem contexto de operação vigente não chega ao socket."""
+    sem contexto de operação vigente não chega ao socket. Com política (piloto F02), só os hosts
+    que ela lista são resolvidos: nada de DNS para nome arbitrário."""
+    politica = ctx.politica if isinstance(ctx, ContextoTurno) else None
+    if politica is not None and host not in politica.hosts_dns:
+        raise ErroPortao("host não liberado para DNS", motivo="host_nao_autorizado")
     with _admitir(ctx, "dns"):
         infos = socket.getaddrinfo(host, porta, proto=socket.IPPROTO_TCP)
     return tuple(sorted({info[4][0] for info in infos}))
@@ -240,6 +328,9 @@ def resolver(host: str, porta: int, ctx: ContextoTurno) -> tuple[str, ...]:
 
 def liberar_url(url: object, ctx: object, origem: str = "pedido") -> UrlLiberada | Recusa:
     """Ordem importa: privacidade ANTES do DNS (o nome já vaza na consulta DNS)."""
+    politica = ctx.politica if isinstance(ctx, ContextoTurno) else None
+    if politica is not None and not politica.permite_efeito("http"):  # piloto: leitura de página desligada
+        return Recusa("leitura_nao_autorizada", tipo="destino")  # antes do Privacy Core e do DNS
     canonica = canonicalizar_url(url)
     if canonica is None:
         return Recusa("url_invalida", tipo="destino")
@@ -266,3 +357,32 @@ def liberar_url(url: object, ctx: object, origem: str = "pedido") -> UrlLiberada
     if not all(ip_publico(e) for e in enderecos):
         return Recusa("destino_interno", tipo="destino")
     return _emitir(UrlLiberada(canonica, host, enderecos, ctx.id, origem, ctx=ctx, selo=_SELO))
+
+
+def liberar_endereco_de_busca(lib: object, ctx: object) -> EnderecoBusca | Recusa:
+    """Piloto F02: resolve o host FIXO do destino da consulta liberada e escolhe o IP a que o transporte
+    vai conectar. Resposta DNS vazia, inválida, interna ou MISTA (algum endereço não público) fecha a
+    operação: não se escolhe "o IP bom" de uma resposta suspeita. A resolução é um efeito admitido
+    (conta no teto) e nada é resolvido de novo depois daqui."""
+    consulta = _consumir(lib, ConsultaLiberada, ctx)  # ErroPortao sobe: sem liberação não há DNS
+    politica = ctx.politica
+    if politica is None or consulta.destino not in politica.destinos or consulta.destino not in DESTINOS_HTTPS:
+        return Recusa("destino_nao_autorizado", tipo="destino")
+    host, porta, caminho = DESTINOS_HTTPS[consulta.destino]
+    try:
+        enderecos = resolver(host, porta, ctx)  # admissão "dns" e lista de hosts da política lá dentro
+    except (OSError, UnicodeError, ValueError):
+        return Recusa("dns_falhou", tipo="operacional")
+    if not enderecos:
+        return Recusa("dns_falhou", tipo="operacional")
+    for endereco in enderecos:
+        if "%" in endereco:  # endereço com escopo de interface é sempre local
+            return Recusa("destino_interno", tipo="destino")
+        try:
+            ipaddress.ip_address(endereco)
+        except ValueError:
+            return Recusa("dns_invalido", tipo="destino")
+        if not ip_publico(endereco):
+            return Recusa("destino_interno", tipo="destino")
+    ip = sorted(enderecos, key=lambda e: (":" in e, e))[0]  # IPv4 primeiro; determinístico
+    return _emitir(EnderecoBusca(host, porta, caminho, ip, enderecos, consulta, ctx.id, ctx=ctx, selo=_SELO))

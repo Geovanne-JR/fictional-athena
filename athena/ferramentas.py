@@ -82,7 +82,9 @@ def ferramenta(nome: str, descricao: str, parametros: dict | None = None, obriga
     return registrar
 
 
-def esquemas() -> list[dict]:
+def esquemas(capacidades: frozenset[str] | None = None) -> list[dict]:
+    """O que o modelo vê. Com `capacidades` (piloto F02), só essas. Isto é apresentação:
+    a permissão é conferida de novo no executor e no portão."""
     return [
         {
             "type": "function",
@@ -93,10 +95,12 @@ def esquemas() -> list[dict]:
             },
         }
         for f in REGISTRO.values()
+        if capacidades is None or f.nome in capacidades
     ]
 
 
 NOME_DESCONHECIDA = "desconhecida"
+OBS_CAPACIDADE = "essa ferramenta não está liberada nesta configuração e não foi usada: não diga que usou"
 
 
 def nome_registrado(nome: object) -> str:
@@ -113,11 +117,12 @@ def argumentos_declarados(nome: object, argumentos: object) -> dict:
     return {k: v for k, v in argumentos.items() if k in f.parametros}
 
 
-def capacidades(ativas: bool = True) -> tuple[Capacidade, ...]:
+def capacidades(ativas: bool = True, permitidas: frozenset[str] | None = None) -> tuple[Capacidade, ...]:
     saida = []
     for f in REGISTRO.values():
+        liberada = permitidas is None or f.nome in permitidas
         try:
-            saude = f.saude() if (ativas and f.ativa) else Saude.INDISPONIVEL
+            saude = f.saude() if (ativas and f.ativa and liberada) else Saude.INDISPONIVEL
         except Exception:  # noqa: BLE001 — sonda quebrada não vira "disponível"
             saude = Saude.DESCONHECIDA
         restricoes = ("portao_de_rede", "permissao_por_turno") if f.saida_externa else ("somente_leitura", "local")
@@ -152,6 +157,8 @@ def interpretar(nome: str, dados: object) -> Resultado:
         return Resultado(nome, Desfecho.FALHOU, {"erro": "resultado inválido"}, "resultado_invalido")
     if "recusa" in dados:
         return Resultado(nome, Desfecho.RECUSADO, dados, str(dados["recusa"]))
+    if "indisponivel" in dados:  # piloto F02: modo offline / ambiente impróprio, antes de qualquer efeito
+        return Resultado(nome, Desfecho.INDISPONIVEL, dados, str(dados["indisponivel"]))
     if "erro" in dados:
         return Resultado(nome, Desfecho.FALHOU, dados, str(dados.get("falha", "erro")))
     if nome == "buscar_web" and not dados.get("resultados"):
@@ -167,6 +174,11 @@ def executar(nome: str, argumentos: dict | None, ctx: ContextoTurno | None = Non
     f = REGISTRO.get(nome_registrado(nome))
     if f is None:
         return Resultado(NOME_DESCONHECIDA, Desfecho.INDISPONIVEL, {"erro": "essa ferramenta não existe"}, "inexistente")
+    politica = ctx.politica if isinstance(ctx, ContextoTurno) else None
+    if politica is not None and f.nome not in politica.capacidades:
+        # Piloto F02: a capacidade é conferida AQUI, não só no que o modelo vê (esquemas).
+        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": OBS_CAPACIDADE, "obs": OBS_CAPACIDADE},
+                         "capacidade_nao_autorizada")
     if not f.ativa:
         return Resultado(f.nome, Desfecho.INDISPONIVEL, {"erro": "ferramenta desligada"}, "desligada")
     args = argumentos if isinstance(argumentos, dict) else {}
@@ -187,9 +199,26 @@ def executar(nome: str, argumentos: dict | None, ctx: ContextoTurno | None = Non
 def _chamar(f: Ferramenta, args: dict, ctx: ContextoTurno | None) -> Resultado:
     try:
         dados = f.funcao(**args)
-    except rede.ErroPortao:  # revogação no meio (ex.: turno encerrado entre tentativas): nada novo saiu
-        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": "a autorização deste turno acabou; nada novo foi enviado"},
-                         "turno_encerrado" if isinstance(ctx, ContextoTurno) and not ctx.vigente else "portao")
+    except FalhaDeTransporte as exc:  # piloto F02: desfecho verdadeiro do transporte restrito, só rótulos
+        dados = {"erro": exc.mensagem, "falha": exc.motivo}
+        if f.nome == "buscar_web":
+            dados["obs"] = OBS_FALHA if exc.desfecho == Desfecho.FALHOU else OBS_OFFLINE
+        return Resultado(f.nome, exc.desfecho, dados, exc.motivo)
+    except rede.ErroPortao as exc:  # revogação no meio (ex.: turno encerrado entre tentativas): nada novo saiu
+        if isinstance(ctx, ContextoTurno) and not ctx.vigente:
+            motivo = "turno_encerrado"
+        else:
+            motivo = exc.motivo or "portao"
+        erro = ("a autorização deste turno acabou; nada novo foi enviado" if motivo in ("turno_encerrado", "portao")
+                else "a política desta configuração barrou a operação; nada novo foi enviado")
+        tentou = isinstance(ctx, ContextoTurno) and ctx.efeitos is not None and bool(ctx.efeitos.lista())
+        if motivo == "limite_de_operacoes" and tentou:
+            # Tentou, não deu, e o teto do turno acabou: é falha (não recusa de privacidade).
+            dados = {"erro": "a busca não trouxe resultado e o limite de tentativas deste turno acabou"}
+            if f.nome == "buscar_web":
+                dados["obs"] = OBS_FALHA
+            return Resultado(f.nome, Desfecho.FALHOU, dados, motivo)
+        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": erro}, motivo)
     except Exception as exc:  # noqa: BLE001 — o modelo precisa ver o erro pra se corrigir, sem dado protegido
         registro = ctx.registro if isinstance(ctx, ContextoTurno) else None
         dados = {"erro": privacidade.sanitizar(f"{type(exc).__name__}: {exc}", registro)[:300]}
@@ -298,6 +327,8 @@ def _buscar(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> list[d
     rede.conteudo(lib, ctx)  # transporte só aceita consulta liberada pelo portão, neste turno
     if lib.destino != "duckduckgo":
         raise rede.ErroPortao("consulta liberada para outro destino")
+    if ctx.politica is not None:
+        return _buscar_piloto(lib, ctx)  # piloto F02: o ddgs/primp nem é importado
     from ddgs import DDGS
     from ddgs.engines import ENGINES
     from ddgs.exceptions import DDGSException
@@ -319,6 +350,202 @@ def _buscar(lib: rede.ConsultaLiberada, tipo: str, ctx: ContextoTurno) -> list[d
             erro = exc
     # Só o tipo do erro: a mensagem da biblioteca pode repetir a consulta.
     raise RuntimeError(f"busca sem resultado ({type(erro).__name__})")
+
+
+# ─────────────────────────────────────────────────────────────
+#  Piloto F02: transporte HTTPS restrito (substitui ddgs/primp SÓ no piloto)
+# ─────────────────────────────────────────────────────────────
+class FalhaDeTransporte(Exception):
+    """Falha do transporte restrito com desfecho verdadeiro. Não é RuntimeError: não dispara a
+    consulta simplificada (que só serve para "busca sem resultado")."""
+
+    def __init__(self, motivo: str, desfecho: Desfecho = Desfecho.FALHOU, mensagem: str = ""):
+        super().__init__(motivo)
+        self.motivo, self.desfecho = motivo, desfecho
+        self.mensagem = mensagem or "a busca não conseguiu falar com o provedor agora; não invente resultado"
+
+
+PRAZO_BUSCA_S = 12.0           # prazo TOTAL da requisição (conexão + TLS + envio + leitura)
+TIMEOUT_FASE_S = 6.0           # cada fase do httpx (conexão, leitura, escrita, pool)
+MAX_BYTES_BRUTOS = 1 * 2**20   # o que chega pela rede (comprimido)
+MAX_BYTES_DECODIFICADOS = 2 * 2**20  # depois de descomprimir (bomba de gzip)
+REGIAO_DDG = "br-pt"
+_CODIFICACOES = {"", "identity", "gzip"}
+_PROVEDOR_RECUSOU = {202, 401, 403, 418, 429, 451, 503}
+
+
+def CONTEXTO_TLS() -> "ssl.SSLContext":  # noqa: N802 — trocável nos testes por uma CA de teste (verificação ligada)
+    import ssl
+
+    import certifi
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def _buscar_piloto(lib: rede.ConsultaLiberada, ctx: ContextoTurno) -> list[dict]:
+    """UMA tentativa, pesquisa geral, sem reserva para outro transporte. Simulação (laboratório) passa
+    pela mesma admissão e pelo mesmo diário; o caminho real é o transporte restrito."""
+    simulado = ctx.politica.transporte_busca
+    if simulado is not None:
+        with rede.tentativa(lib, ctx) as consulta:
+            try:
+                itens = simulado(consulta, "text")
+            except Exception as exc:  # noqa: BLE001 — falha simulada vira o mesmo desfecho da real
+                raise FalhaDeTransporte("prazo_excedido" if "Timeout" in type(exc).__name__ else "falha_transporte") \
+                    from None
+    else:
+        itens = _buscar_https(lib, ctx)
+    if not itens:
+        raise RuntimeError("busca sem resultado")  # a consulta simplificada (explícita e contada) ainda pode tentar
+    return itens
+
+
+def _buscar_https(lib: rede.ConsultaLiberada, ctx: ContextoTurno) -> list[dict]:
+    end = rede.liberar_endereco_de_busca(lib, ctx)  # DNS admitido + todos os IPs públicos, ou fecha
+    if isinstance(end, rede.Recusa):
+        if end.tipo == "operacional":
+            raise FalhaDeTransporte(end.motivo, mensagem="não consegui resolver o endereço do buscador agora")
+        raise FalhaDeTransporte(end.motivo, Desfecho.RECUSADO,
+                                "o endereço do buscador não passou na checagem de rede; nada foi enviado")
+    corpo = _post_restrito(end, ctx)
+    itens = extrair_resultados_ddg(corpo)
+    if itens is None:
+        raise FalhaDeTransporte("bloqueio_do_provedor", Desfecho.INDISPONIVEL,
+                                "o buscador recusou a consulta automática agora; nada foi contornado")
+    return itens
+
+
+def _post_restrito(end: rede.EnderecoBusca, ctx: ContextoTurno) -> bytes:
+    """Conecta ao IP que o portão aprovou (URL com IP literal: nenhuma resolução nova), com o nome
+    aprovado no Host, no SNI e na validação do certificado. Sem proxy do ambiente, sem
+    redirecionamento, sem nova tentativa, com teto de bytes (brutos e descomprimidos) e prazo total."""
+    import ssl
+
+    contexto = CONTEXTO_TLS()
+    if contexto.verify_mode != ssl.CERT_REQUIRED or not contexto.check_hostname:
+        raise FalhaDeTransporte("tls_sem_verificacao")  # nunca conecta sem verificar o certificado
+    alvo = f"[{end.ip}]" if ":" in end.ip else end.ip
+    url = f"https://{alvo}{'' if end.porta == 443 else f':{end.porta}'}{end.caminho}"
+    prazo = time.monotonic() + PRAZO_BUSCA_S
+    transporte = httpx.HTTPTransport(verify=contexto, retries=0, http1=True, http2=False, trust_env=False)
+    corpo = bytearray()
+    with httpx.Client(transport=transporte, trust_env=False, follow_redirects=False,
+                      timeout=httpx.Timeout(TIMEOUT_FASE_S)) as cliente:
+        with rede.tentativa_https(end, ctx) as (endereco, consulta):  # admite UM efeito "busca"
+            falha = _requisitar(cliente, url, endereco, consulta, corpo, prazo)
+            if falha is not None:
+                raise falha  # dentro da tentativa: o efeito fica registrado como "falhou"
+        if time.monotonic() > prazo:
+            raise FalhaDeTransporte("prazo_excedido")
+    return bytes(corpo)
+
+
+def _requisitar(cliente: httpx.Client, url: str, endereco: rede.EnderecoBusca, consulta: str, corpo: bytearray,
+                prazo: float) -> FalhaDeTransporte | None:
+    """A requisição em si. Devolve a PRIMEIRA falha (em vez de levantá-la dentro do stream), para que o
+    fechamento da conexão no meio da leitura não troque o motivo verdadeiro por um erro de fechamento."""
+    import ssl
+    falha: FalhaDeTransporte | None = None
+    try:
+        with cliente.stream("POST", url, data={"q": consulta, "b": "", "kl": REGIAO_DDG},
+                            headers={"Host": endereco.host, "User-Agent": CABECALHOS["User-Agent"],
+                                     "Accept": "text/html", "Accept-Encoding": "gzip",
+                                     "Accept-Language": "pt-BR,pt;q=0.8"},
+                            extensions={"sni_hostname": endereco.host}) as resp:
+            if 300 <= resp.status_code < 400:
+                return FalhaDeTransporte("redirecionamento_recusado", Desfecho.INDISPONIVEL,
+                                         "o buscador pediu redirecionamento, que o piloto não segue")
+            if resp.status_code in _PROVEDOR_RECUSOU:
+                return FalhaDeTransporte("provedor_recusou", Desfecho.INDISPONIVEL,
+                                         "o buscador recusou a consulta automática agora; nada foi contornado")
+            if resp.status_code != 200:
+                return FalhaDeTransporte("http_erro")
+            if resp.headers.get("content-encoding", "").strip().lower() not in _CODIFICACOES:
+                return FalhaDeTransporte("codificacao_nao_suportada")
+            if "text/html" not in resp.headers.get("content-type", "").lower():
+                return FalhaDeTransporte("tipo_nao_suportado")
+            for pedaco in resp.iter_bytes():
+                corpo += pedaco
+                if len(corpo) > MAX_BYTES_DECODIFICADOS or resp.num_bytes_downloaded > MAX_BYTES_BRUTOS:
+                    falha = FalhaDeTransporte("resposta_grande_demais")
+                    break
+                if time.monotonic() > prazo:
+                    falha = FalhaDeTransporte("prazo_excedido")
+                    break
+    except httpx.TimeoutException:
+        falha = falha or FalhaDeTransporte("prazo_excedido")
+    except httpx.ConnectError as exc:
+        falha = falha or FalhaDeTransporte("tls_invalido" if _causa_tls(exc) else "conexao_falhou",
+                                           mensagem="não deu para abrir uma conexão segura com o buscador")
+    except (httpx.HTTPError, ssl.SSLError, OSError):
+        falha = falha or FalhaDeTransporte("falha_http")  # só o rótulo: a mensagem pode repetir a URL
+    return falha
+
+
+def _causa_tls(exc: BaseException) -> bool:
+    import ssl
+    vistos = 0
+    while exc is not None and vistos < 8:
+        if isinstance(exc, ssl.SSLError):
+            return True
+        exc, vistos = exc.__cause__ or exc.__context__, vistos + 1
+    return False
+
+
+_ANUNCIO = ("duckduckgo.com/y.js", "ad_provider", "ad_domain")
+
+
+def _link_do_resultado(href: str) -> str:
+    """Link de resultado do DuckDuckGo HTML ("//duckduckgo.com/l/?uddg=<url>") → a URL de destino,
+    só como TEXTO (nada é acessado). Só http(s) com host; anúncio e o próprio buscador ficam fora."""
+    from urllib.parse import parse_qs, unquote, urlsplit
+    href = (href or "").strip()
+    if href.startswith("//"):
+        href = "https:" + href
+    try:
+        partes = urlsplit(href)
+        if partes.hostname and partes.hostname.endswith("duckduckgo.com"):
+            if any(a in href for a in _ANUNCIO):
+                return ""
+            alvo = parse_qs(partes.query).get("uddg", [""])[0]
+            href = unquote(alvo) if alvo else ""
+            partes = urlsplit(href)
+        if partes.scheme not in ("http", "https") or not partes.hostname:
+            return ""
+        if partes.hostname.endswith("duckduckgo.com"):
+            return ""
+    except ValueError:
+        return ""
+    return href[:2048]
+
+
+def extrair_resultados_ddg(corpo: bytes) -> list[dict] | None:
+    """Parser LOCAL da página HTML do DuckDuckGo (mesmos seletores do ddgs). lxml sem rede (`no_network`),
+    sem executar script e sem seguir link, imagem, iframe ou meta refresh. None = página de bloqueio
+    (o piloto não contorna)."""
+    from lxml import etree
+    from lxml import html as lhtml
+    if not corpo:
+        return []
+    parser = lhtml.HTMLParser(no_network=True, remove_comments=True, remove_pis=True, recover=True)
+    try:
+        arvore = lhtml.document_fromstring(corpo, parser=parser)
+    except (etree.ParserError, ValueError):
+        return []
+    if arvore.xpath("//form[@id='challenge-form'] | //*[contains(@class, 'anomaly-modal')]"):
+        return None
+    itens, vistos = [], set()
+    for bloco in arvore.xpath("//div[contains(@class, 'result__body') or contains(@class, 'links_main')]"):
+        href = next(iter(bloco.xpath(".//h2//a/@href") or bloco.xpath("./a/@href")), "")
+        url = _link_do_resultado(href)
+        if not url or url in vistos:
+            continue
+        titulo = " ".join("".join(bloco.xpath(".//h2//text()")).split())[:300]
+        trecho = bloco.xpath(".//*[contains(@class, 'result__snippet')]//text()") or bloco.xpath("./a//text()")
+        vistos.add(url)
+        itens.append({"title": titulo, "href": url, "body": " ".join("".join(trecho).split())[:500]})
+        if len(itens) >= MAX_RESULTADOS:
+            break
+    return itens
 
 
 NOTA_DATAS = ("'publicada' é quando a NOTÍCIA saiu (já em relação a hoje), não necessariamente quando o fato "
@@ -359,7 +586,7 @@ _DIAS = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta
 
 
 def marcar_quando(resultado: dict, hoje: date | None = None) -> dict:
-    hoje = hoje or date.today()
+    hoje = hoje or HOJE()
     datados = False
     for item in resultado.get("resultados", []):
         if item.get("data") and (q := quando(item["data"], hoje)):
@@ -387,16 +614,47 @@ def marcar_quando(resultado: dict, hoje: date | None = None) -> dict:
     saida_externa=True,
 )
 def buscar_web(consulta: str, tipo: str = "geral", *, ctx: ContextoTurno | None = None) -> dict:
-    destino = "tavily" if os.environ.get("TAVILY_API_KEY") else "duckduckgo"
+    politica = ctx.politica if isinstance(ctx, ContextoTurno) else None
+    if politica is not None:
+        # Piloto F02: destino fixo pela config (sem escolher pelo .env, sem reserva para outro destino).
+        if (indisponivel := _impedimento_do_piloto(politica)) is not None:
+            return indisponivel
+        destino = next(iter(sorted(politica.destinos)), "")
+    else:
+        destino = "tavily" if os.environ.get("TAVILY_API_KEY") else "duckduckgo"
     lib = rede.liberar_consulta(consulta, ctx, destino)
     if isinstance(lib, rede.Recusa):
-        return {"recusa": lib.motivo, "erro": "a consulta não foi enviada (proteção de dados)", "obs": OBS_FALHA}
-    resultado = marcar_quando(_buscar_com_reserva(lib, tipo, ctx))
+        erro = ("a consulta não foi enviada (proteção de dados)" if lib.tipo == "privacidade"
+                else "a consulta não foi enviada (destino ou tamanho não permitido nesta configuração)")
+        return {"recusa": lib.motivo, "erro": erro, "obs": OBS_FALHA}
+    if politica is not None:
+        tipo = "geral"  # piloto: só a pesquisa textual geral (notícias especializadas desligadas)
+    resultado = marcar_quando(_buscar_com_reserva(lib, tipo, ctx), HOJE())
     if not resultado.get("resultados"):
         resultado["obs"] = OBS_FALHA  # vazio também é falha (Codex)
     if lib.removidos:
         resultado["obs_privacidade"] = "dados pessoais tirados da consulta antes de enviar"
+    if politica is not None:
+        resultado["consultado_em"] = HOJE().isoformat()  # data da consulta ≠ data de publicação ≠ data do fato
+        resultado["obs_leitura"] = OBS_SO_TRECHOS
     return resultado
+
+
+HOJE = date.today  # o laboratório fixa a data do cenário
+OBS_SO_TRECHOS = ("a busca trouxe só títulos e trechos curtos; as páginas NÃO foram abertas nem lidas: "
+                  "não diga que leu, abriu ou conferiu as páginas")
+OBS_OFFLINE = "a pesquisa está desligada nesta configuração (modo offline) e nada foi enviado: não diga que pesquisou"
+
+
+def _impedimento_do_piloto(politica: privacidade.PoliticaTurno) -> dict | None:
+    """Antes de qualquer efeito: o ambiente serve para o piloto? Fecha em vez de arriscar."""
+    # O transporte restrito ignora proxy do ambiente (trust_env=False, transporte explícito); por isso o
+    # piloto não depende mais de `rede.proxies_do_ambiente()` (que fica só como diagnóstico do roteiro).
+    if politica.transporte_busca is None and not politica.rede_real:
+        return {"indisponivel": "rede_real_desligada", "erro": OBS_OFFLINE, "obs": OBS_OFFLINE}
+    if len(politica.destinos) != 1:  # piloto: um destino só, explícito
+        return {"indisponivel": "destino_ambiguo", "erro": OBS_OFFLINE, "obs": OBS_OFFLINE}
+    return None
 
 
 # Privacidade das buscas (decisão 008): agora no Privacy Core (privacidade.py) e
@@ -546,6 +804,8 @@ def _enriquecer(itens: list[dict], ctx: ContextoTurno) -> None:
     manchetes de pré-jogo). Falha ao ler uma página não derruba a busca.
     Cada URL de resultado é dado externo: passa pelo portão como qualquer outra,
     com o contexto do turno passado explicitamente para cada thread."""
+    if ctx.politica is not None and not ctx.politica.permite_efeito("http"):
+        return  # piloto F02: enriquecimento desligado (nem chega a pedir liberação de URL)
     alvo = [i for i in itens[:LER_AUTOMATICO] if i.get("url") and "conteudo" not in i]
     if not alvo:
         return

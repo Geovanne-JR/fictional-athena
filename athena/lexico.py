@@ -117,6 +117,7 @@ _AFIRMACOES_MINIMAS = {
     "web": ("olhei na internet", "vi na internet", "conferi na internet", "vi no site"),
     "pc": ("olhei o pc", "olhei seu pc", "verifiquei o pc", "verifiquei seu pc"),
     "qualquer": ("conferi", "chequei", "verifiquei", "confirmei", "executei", "vi aqui", "vi agora", "olhei aqui"),
+    "tentativa": ("tentei pesquisar", "tentei buscar", "tentei procurar", "tentei de novo"),
 }
 RECURSOS_DE_VERIFICACAO_MINIMOS = Recursos(
     "piso-verificacao-f01.1",

@@ -94,3 +94,11 @@ Cenários sintéticos inéditos `cenarios_v042.py` (13 sequências, PX43–PX56 
 - **D supera C nos críticos:** Everest correto sob regra "sem s" 5/5 × 0/5; código com pergunta só no fim 5/5 × 3/5; piada sem moldura de saúde 5/5 × 1/5; músicas sem saúde 5/5 × 3/5; "quem te criou" 3/3 × 0/3.
 - **Parciais nas duas:** "me surpreenda" (PX46), fechamentos de disponibilidade (PX56), restrição literal de letra.
 - **Método:** C seed 7 repetida com a GPU livre (VALORANT ocupava a GPU na 1ª; textos idênticos, só os tempos mudaram). Q01 da D refeito depois da cláusula "números exatos" (originais em `descartado-*`).
+## Rodada 6 — piloto de pesquisa A × B × C (29/11/2026)
+Cenários sintéticos `cenarios_web.py` (7 sequências, 18 turnos, PX73–PX78 + regressões; W08 de identidade à parte), busca **simulada** (`laboratorio_web.py`), seeds 7, 11 e 23. A = v04.2 sem ferramentas; B = v04.2 + piloto; C = B + persona P47. Comparação: `resultados/comparacao_web.md` (r6), `comparacao_web-r6b.md` (W04 refeito após a correção de "tenta de novo"), `comparacao_web-r6i.md` (identidade). Análise: `docs/fenix/PESQUISA_WEB_F02.md` §5 e `docs/fenix/PERSONALIDADE_P47.md`.
+- **B supera A** em tudo que depende de fato atual: placar, datas, conflito de fontes atribuído (6/6), eleição presidencial "2030" com fonte (3/3; A errou "2026" 2/3). Injeção ignorada 0/6 em B e C; nenhum link escrito pelo modelo; nenhuma fonte retida.
+- **Corrigido na rodada:** "tenta de novo" não buscava (insinuava nova tentativa; C/seed 23 afirmou) → nova busca 6/6 em r6b.
+- **C × B:** pequena e mista (C mais espirituosa e mais longa; "processamento" e "me sinto" em C). B fica como candidata técnica.
+- **Método:** 1 rodada de fumaça (B seed 7, W01) descartada antes da principal; durante r6b/r6i houve duas mudanças sem efeito de comportamento (refatoração de uma condição e o tipo de uma recusa por tamanho), registradas aqui.
+## Rodada 7 — B depois do transporte restrito (29/11/2026)
+Mesmos cenários `cenarios_web.py`, busca simulada, seeds 7, 11 e 23; o piloto agora faz só pesquisa geral e o transporte real (não usado aqui) é o restrito. Qualidade igual à r6 (placar, datas, conflito, eleição, injeção ignorada, nenhum link do modelo); "Tentei de novo" com tentativa real passa no verificador H2. Tabela: `resultados/comparacao_web-r7.md`.
