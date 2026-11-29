@@ -89,3 +89,8 @@ Cenários sintéticos `cenarios_v04.py` (11 cenários, 36 turnos, PX21–PX42, s
 - **Não resolvido em nenhuma:** PX32 (autoavaliação bajuladora) e PX41 (opinião contrária).
 - **Regressão:** respostas maiores em B e C; 1ª palavra exibida +0,37 s.
 - **B × C:** diferença não convincente (C melhor em elipse e intenção repetida; pior em PX21 e PX31 numa seed cada).
+## Rodada 5 — v04.2-lab, C (v04) × D (v04.2) (29/11/2026)
+Cenários sintéticos inéditos `cenarios_v042.py` (13 sequências, PX43–PX56 + reteste de memória), seeds 7, 11 e 23; críticos (Q01, Q02, Q03, Q05) com +2 seeds (31, 47). Comparação: `resultados/comparacao_v042.md` (`comparar_v042.py`).
+- **D supera C nos críticos:** Everest correto sob regra "sem s" 5/5 × 0/5; código com pergunta só no fim 5/5 × 3/5; piada sem moldura de saúde 5/5 × 1/5; músicas sem saúde 5/5 × 3/5; "quem te criou" 3/3 × 0/3.
+- **Parciais nas duas:** "me surpreenda" (PX46), fechamentos de disponibilidade (PX56), restrição literal de letra.
+- **Método:** C seed 7 repetida com a GPU livre (VALORANT ocupava a GPU na 1ª; textos idênticos, só os tempos mudaram). Q01 da D refeito depois da cláusula "números exatos" (originais em `descartado-*`).

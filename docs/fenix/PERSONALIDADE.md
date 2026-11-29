@@ -26,3 +26,6 @@ Os demais critérios (PX01–PX19 e ficha §8) seguem como na v0.3.
 - **PX20:** continua aprovado e preservado. O adendo v0.4.1 esclarece que expressar estados simulados (tédio, animação, curiosidade, impaciência) é desejável; o que não pode é alegar ações, capacidades ou experiências inexistentes.
 - **Novos requisitos P38–P46 e testes PX21–PX42:** matriz, implementação, testes e resultados com o Gemma em `docs/fenix/PERSONALIDADE_V04.md`.
 - **PX36:** não aplicável enquanto não houver referência visual canônica aprovada. **P43:** pesquisa futura, sem implementação.
+## Rodada v04.2-lab (29/11/2026) — auditoria da 2ª sessão real
+- **Precedência registrada:** segurança/privacidade/permissões > honestidade/precisão > intenção e tarefa > continuidade > regras temporárias de estilo > expressividade/estado > antirrepetição.
+- **Novos critérios PX43–PX56:** resultados e matriz em `docs/fenix/PERSONALIDADE_V042.md`. PX20 e o adendo v0.4.1 seguem preservados.

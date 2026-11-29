@@ -17,11 +17,12 @@ from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
 from .config import CHAVES_DA_ATHENA, Config
-from .estado import VERSOES_V04, MotorEmocional, avaliar_contexto, eh_despedida
+from .estado import VERSOES_EXPRESSIVAS, VERSOES_V04, MotorEmocional, avaliar_contexto, eh_despedida
 from .memoria import Diario, MemoriaCurta
 from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
 from .prompt import (analisar_repeticao, aviso_regras, avisos_de_capacidade, avisos_v04, bloco_contexto, dado_volatil,
-                     define_regra, exige_pergunta, intencoes_repetidas, montar_system, pede_atualidade, revoga_regras,
+                     define_regra, exige_pergunta, fechamentos_repetidos, intencoes_repetidas, montar_system,
+                     pede_atualidade, revoga_regras,
                      pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
 
 MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
@@ -220,14 +221,17 @@ class Athena:
             avisos += avisos_de_capacidade(texto)
             self.motor.calibrar(avaliar_contexto(texto), agora)
             descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario)
-        elif v04:  # F02 v04-lab: honestidade e continuidade (B); + ato e intenção repetida (C, "v04")
+        elif v04:  # F02 v04-lab: honestidade e continuidade (B); + ato e intenção repetida (C, "v04"); v04.2 ("v042")
+            versao = self.cfg.personalidade
             avisos += avisos_de_capacidade(texto)
-            avisos += avisos_v04(texto, self.memoria.ultimas_perguntas(1), self.memoria.ultimas_respostas(1),
-                                 agora, bool(self.ferramentas))
+            avisos += avisos_v04(texto, self.memoria.ultimas_perguntas(3 if versao == "v042" else 1),
+                                 self.memoria.ultimas_respostas(1), agora, bool(self.ferramentas), versao=versao)
             if self._regras:
-                avisos.append(aviso_regras(self._regras))
-            if self.cfg.personalidade == "v04":
+                avisos.append(aviso_regras(self._regras, versao=versao))
+            if versao in VERSOES_EXPRESSIVAS:
                 avisos += intencoes_repetidas(self.memoria.ultimas_respostas(6))
+            if versao == "v042":
+                avisos += fechamentos_repetidos(self.memoria.ultimas_respostas(3))
             self.motor.calibrar(avaliar_contexto(texto), agora, versao=self.cfg.personalidade)
             descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario, versao=self.cfg.personalidade)
         else:

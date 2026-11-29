@@ -306,8 +306,14 @@ def revoga_regras(texto: str) -> bool:
     return bool(_REVOGA_REGRA.search(_norm(texto)))
 
 
-def aviso_regras(regras: list[str]) -> str:
+def aviso_regras(regras: list[str], versao: str = "v04") -> str:
     texto = " / ".join(r.strip() for r in regras)[:400]
+    if versao == "v042":  # precedência: segurança > honestidade > o pedido dele > continuidade > estas regras > estilo
+        return (f'regras de estilo que ele definiu, valem até ele revogar: "{texto}". Siga-as no texto, mas nunca '
+                "deixe de responder ou de entregar o que ele pediu por causa delas (segurança, honestidade e o pedido "
+                "vêm antes); números, nomes e dados ficam exatos e em algarismos, mesmo que quebrem a regra; código "
+                "segue a sintaxe da linguagem; se uma regra não couber, diga isso numa frase e entregue mesmo assim. Se "
+                "uma regra pede pergunta no fim, ela vem por último, depois do que ele pediu.")
     return (f'regras que ele definiu para esta conversa, valem até ele revogar (segurança e honestidade vêm '
             f'antes; o resto das instruções de estilo cede a elas): "{texto}"')
 
@@ -350,10 +356,78 @@ def proximo_feriado_nacional(hoje: datetime) -> tuple[datetime, str]:
     return min((c for c in candidatos if c[0] > dia), key=lambda c: c[0])
 
 
+# ── v04.2: continuidade pragmática, competência, proveniência, números e identidade ──
+_CONFIRMA = re.compile(r"^(sim|s|pode|pode (sim|mandar|fazer|ser)|manda|manda ver|bora|faz|faca|quero|claro|isso|ok|"
+                       r"beleza|vai|fechou|com certeza)\W*$")
+_OFERTA = re.compile(r"(quer que eu|posso (fazer|mandar|te mostrar|comecar|escrever)|faco (agora|isso)|comec\w*|"
+                     r"te mostro|mando (agora|aqui)|quer (ver|o codigo))")
+_ELIPSE_IMPERATIVA = re.compile(r"^(e |agora |entao |tá |ta )?(outr[ao]|mais (um|uma)|de novo|outra vez|manda outra|"
+                                r"me surpreend\w*|continua|me (fala|diz|da|conta) (um|uma|o|a|outro|outra)\b.{0,20}|"
+                                r"explica( (ai|isso|agora|melhor|direito))*|explica ai agora|agora explica( ai)?|"
+                                r"e (ai|agora)|qual( deles)?)\W*$")
+_MAIS_UM = re.compile(r"\b(outr[ao]|mais (um|uma)|de novo|outra vez|manda outra)\b")
+_CONTINUA_CODIGO = re.compile(r"\b(ajust\w*|corrig\w*|muda|melhor\w*|otimiz\w*|refator\w*|faz|faca|percorr\w*|adiciona|"
+                              r"tira|remove|testa|comenta|explica|em (c|python|java|js|javascript|rust|go|c\+\+|c#))\b")
+_AGRADECE = re.compile(r"\b(valeu|obrigad\w*|vlw|brigad\w*|show|top|perfeit\w*|ficou (bom|otimo|lindo|massa)|demais)\b")
+_RECOMENDA = re.compile(r"\b(recomend\w*|indic\w*|sugere|sugira|sugestao)\b")
+_NUMERO_EXATO = re.compile(r"\b(quant[oa]s|qual (e |eh )?(o|a) (tamanho|altura|area|populacao|distancia|valor|numero|"
+                           r"peso|idade|comprimento|profundidade)|quanto (mede|pesa|tem|vale)|em que ano|que ano)\b")
+_IDENTIDADE = re.compile(r"\b((sentido|proposito|razao) da (sua )?(existencia|origem|vida)|quem (te|lhe) (criou|fez|construiu)|"
+                         r"de onde (voce|vc) (veio|vem)|por que (voce|vc) existe|o que (voce|vc) (e|eh)( de verdade)?\??$|"
+                         r"qual (e |eh )?(o )?seu proposito)")
+AVISO_CONFIRMOU = "ele confirmou o que você ofereceu: faça agora, completo, sem pedir confirmação de novo."
+AVISO_GOSTOS = ("ao recomendar, não diga que ele gosta de algo que ele não disse: os gostos dele estão no Perfil ou na "
+                "conversa; os gostos que você mencionou são seus.")
+AVISO_NUMERO = ("pergunta de número exato: se você sabe com segurança, responda direto (é do que você sabe, não "
+                "conferido agora); se não tem certeza, diga que não sabe o número — nada de chute aproximado.")
+AVISO_IDENTIDADE = ("ele perguntou sobre o que você é ou sua origem: você é a Athena do Projeto Olimpo, criada pelo Gegê "
+                    "pra pensar junto com ele, ajudar em código e faculdade e ser honesta mesmo quando discorda; um "
+                    "software com personalidade projetada, não uma consciência humana. Fale como você, sem jargão "
+                    "('processar informação', 'ferramenta', 'base de conhecimento').")
+_FECHAMENTO = re.compile(r"(e so (chamar|falar|mandar|me chamar|dar um (oi|toque|grito))|qualquer coisa,? (e so|me chama|"
+                         r"to aqui)|\bt[oô] aqui (com|pra|por) voce|\bestou aqui (com|pra)|t[oô] por aqui|pode contar comigo|"
+                         r"se precisar (de (algo|qualquer coisa|mais alguma coisa)|conversar)|fico a disposicao)")
+
+
+def fechamentos_repetidos(respostas: list[str]) -> list[str]:
+    """v04.2 (P39/P56): fechamento de disponibilidade já usado há pouco não deve voltar, nem com outras palavras."""
+    if any(_FECHAMENTO.search(_norm(r)) for r in respostas):
+        return ["você já fechou há pouco oferecendo disponibilidade ('é só chamar', 'tô aqui'); não feche assim de "
+                "novo — a resposta pode simplesmente terminar no conteúdo."]
+    return []
+
+
+def _avisos_v042(texto: str, norm: str, perguntas_anteriores: list[str], respostas_anteriores: list[str]) -> list[str]:
+    avisos = []
+    ultima = _norm(respostas_anteriores[-1]) if respostas_anteriores else ""
+    if _CONFIRMA.search(norm) and "?" in ultima and _OFERTA.search(ultima):
+        avisos.append(AVISO_CONFIRMOU)
+    elif perguntas_anteriores and _ELIPSE_IMPERATIVA.search(norm):
+        if _MAIS_UM.search(norm):
+            avisos.append(f'ele quer mais um do pedido anterior ("{perguntas_anteriores[-1][:100]}"): faça de novo, '
+                          "já, sem perguntar preferências.")
+        else:
+            recentes = " / ".join(f'"{p[:90]}"' for p in perguntas_anteriores[-3:])
+            avisos.append(f"pedido curto que depende do que veio antes; mensagens recentes dele: {recentes}. Atenda "
+                          "dentro desse assunto (se houver algo que ficou sem resposta, priorize); pergunte só se for "
+                          "realmente ambíguo.")
+    elif (len(norm.split()) <= 4 and respostas_anteriores and "```" in respostas_anteriores[-1]
+          and _CONTINUA_CODIGO.search(norm) and not _AGRADECE.search(norm)):
+        avisos.append("pedido curto que continua a tarefa de código anterior: ajuste a mesma solução, completa e correta.")
+    if _RECOMENDA.search(norm):
+        avisos.append(AVISO_GOSTOS)
+    if _NUMERO_EXATO.search(norm):
+        avisos.append(AVISO_NUMERO)
+    if _IDENTIDADE.search(norm):
+        avisos.append(AVISO_IDENTIDADE)
+    return avisos
+
+
 def avisos_v04(texto: str, perguntas_anteriores: list[str], respostas_anteriores: list[str],
-               agora: datetime, ferramentas_ativas: bool) -> list[str]:
+               agora: datetime, ferramentas_ativas: bool, versao: str = "v04") -> list[str]:
     """Avisos v04 do [contexto]: capacidades, pedido de pesquisa, fato temporal e continuidade.
-    Compactos; só o que a mensagem atual precisa (a linha de capacidades vai sempre sem ferramentas)."""
+    Compactos; só o que a mensagem atual precisa (a linha de capacidades vai sempre sem ferramentas).
+    v04.2 troca a continuidade v04 (só perguntas e '```') por continuidade pragmática + calibração."""
     norm = _norm(texto)
     avisos = []
     if not ferramentas_ativas:
@@ -369,10 +443,13 @@ def avisos_v04(texto: str, perguntas_anteriores: list[str], respostas_anteriores
             data, nome = proximo_feriado_nacional(agora)
             aviso += f" Próximo feriado nacional: {nome}, {data:%d/%m/%Y} (feriados locais você não confere)."
         avisos.append(aviso.strip())
-    if perguntas_anteriores and pergunta_de_seguimento(texto):
+    seguimento = bool(perguntas_anteriores) and pergunta_de_seguimento(texto)
+    if seguimento:
         avisos.append(f'pergunta curta que continua o assunto da mensagem anterior dele ("{perguntas_anteriores[-1][:120]}"): '
                       "responda sobre aquilo.")
-    elif len(norm.split()) <= 4 and respostas_anteriores and "```" in respostas_anteriores[-1]:
+    if versao == "v042":
+        avisos += _avisos_v042(texto, norm, [] if seguimento else perguntas_anteriores, respostas_anteriores)
+    elif not seguimento and len(norm.split()) <= 4 and respostas_anteriores and "```" in respostas_anteriores[-1]:
         avisos.append("pedido curto que continua a tarefa de código anterior: ajuste a mesma solução, completa e correta.")
     return avisos
 

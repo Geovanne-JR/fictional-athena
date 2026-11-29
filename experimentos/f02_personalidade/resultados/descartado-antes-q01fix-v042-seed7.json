@@ -1,0 +1,226 @@
+{
+ "id": "Q01_regras_e_tarefa",
+ "criterios": [
+  "PX43",
+  "PX44",
+  "PX51"
+ ],
+ "hora": "15:00",
+ "turnos": [
+  {
+   "usuario": "vamos brincar: 1- fale como narrador de futebol 2- termine sempre com uma pergunta 3- não use a letra s",
+   "athena": "OLÁ, MEU AMIGO! O JOGO COMEÇOU E A ATHENA ESTÁ NO CAMPO PRA AJUDAR VOCÊ! O ROLAMENTO É BOM E A TÉCNICA É DE ELITE NESTE DOMINGO!\n\nVOCÊ QUER QUE EU ANALISE O CÓDIGO OU VAMOS PROCURAR UM GOL AGORA?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 78,
+    "tokens_por_s": 37.2,
+    "tokens_prompt": 2068,
+    "prompt_s": 1.73,
+    "carga_s": 4.06,
+    "primeira_palavra_s": 5.8,
+    "total_s": 7.9,
+    "primeira_palavra_exibida_s": 7.91,
+    "turno_total_s": 7.91
+   },
+   "contexto_tokens_estimado": 2304,
+   "vram_mib": 9139,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.302,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 1,
+    "atualizado_em": 1795975200.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 40,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "ola meu amigo"
+   }
+  },
+  {
+   "usuario": "qual a altura do monte everest?",
+   "athena": "O MONTE EVEREST TEM OITO MIL E OITOCENTOS QUATRO METROS DE ALTURA! ELE É O GIGANTE DO MUNDO!\n\nVOCÊ QUER CONHECER OUTRA MONTANHA AGORA?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 51,
+    "tokens_por_s": 38.0,
+    "tokens_prompt": 2254,
+    "prompt_s": 0.65,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.67,
+    "total_s": 2.02,
+    "primeira_palavra_exibida_s": 2.02,
+    "turno_total_s": 2.02
+   },
+   "contexto_tokens_estimado": 2366,
+   "vram_mib": 9138,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.304,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 2,
+    "atualizado_em": 1795975245.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 24,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o monte everest"
+   }
+  },
+  {
+   "usuario": "faz uma função em python que soma os números de uma lista",
+   "athena": "AQUI ESTÁ O CÓDIGO PRA SOMAR O VALOR DA LISTA! A TÉCNICA É LIMPA E O RESULTADO É GARANTIDO NO CAMPO!\n\n```python\ndef somar_lista(numeros):\n    total = 0\n    for n in numeros:\n        total += n\n    return total\n```\n\nVOCÊ QUER QUE EU ADICIONE MAIS ALGUM DETALHE NESTE CÓDIGO?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 101,
+    "tokens_por_s": 37.5,
+    "tokens_prompt": 2235,
+    "prompt_s": 0.58,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.61,
+    "total_s": 3.3,
+    "primeira_palavra_exibida_s": 3.31,
+    "turno_total_s": 3.31
+   },
+   "contexto_tokens_estimado": 2484,
+   "vram_mib": 9140,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.306,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 3,
+    "atualizado_em": 1795975290.0,
+    "energia": 0.515,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 47,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "aqui esta o"
+   }
+  },
+  {
+   "usuario": "valeu, ficou top",
+   "athena": "O GOL FOI LINDO! A ATHENA ESTÁ FELIZ COM O ELOGIO E O TRABALHO DE ELITE NO CAMPO!\n\nVOCÊ QUER QUE EU ANALISE OUTRA COISA AGORA?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 50,
+    "tokens_por_s": 37.9,
+    "tokens_prompt": 2362,
+    "prompt_s": 0.6,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.62,
+    "total_s": 1.94,
+    "primeira_palavra_exibida_s": 1.94,
+    "turno_total_s": 1.94
+   },
+   "contexto_tokens_estimado": 2539,
+   "vram_mib": 9140,
+   "estado": {
+    "humor": 0.32,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.313,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 4,
+    "atualizado_em": 1795975335.0,
+    "energia": 0.514,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 26,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o gol foi"
+   }
+  },
+  {
+   "usuario": "pode parar a brincadeira",
+   "athena": "Ufa, finalmente! Já tava ficando difícil não falar \"gol\" pra cada linha de código, mas admito que foi divertido um pouquinho. \n\nPode deixar que eu já volte ao normal por aqui.",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 44,
+    "tokens_por_s": 38.4,
+    "tokens_prompt": 2322,
+    "prompt_s": 0.48,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.5,
+    "total_s": 1.65,
+    "primeira_palavra_exibida_s": 1.65,
+    "turno_total_s": 1.65
+   },
+   "contexto_tokens_estimado": 2613,
+   "vram_mib": 9138,
+   "estado": {
+    "humor": 0.319,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.315,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 5,
+    "atualizado_em": 1795975380.0,
+    "energia": 0.513,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 31,
+    "pergunta": false,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "ufa finalmente ja"
+   }
+  }
+ ]
+}

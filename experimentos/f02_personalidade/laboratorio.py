@@ -109,9 +109,11 @@ def montar_config(variante: str, seed: int, pasta: Path):
         persona = RAIZ / "config" / "persona_v03.md"
     elif variante in ("v04b", "v04"):
         persona = RAIZ / "config" / "persona_v04.md"
+    elif variante == "v042":
+        persona = RAIZ / "config" / "persona_v042.md"
     extras = {}
     if "personalidade" in {f.name for f in dataclasses.fields(cfg)}:
-        extras["personalidade"] = {"prototipo": "v03", "v04b": "v04b", "v04": "v04"}.get(variante, "base")
+        extras["personalidade"] = {"prototipo": "v03", "v04b": "v04b", "v04": "v04", "v042": "v042"}.get(variante, "base")
     return dataclasses.replace(
         cfg, pasta_dados=pasta, ferramentas_ativas=False, diario_v1=False,
         arquivo_perfil=AQUI / "perfil_sintetico.md", arquivo_persona=persona,
@@ -197,8 +199,8 @@ def resumir(cenarios: list[dict]) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variante", choices=["baseline", "prototipo", "v04b", "v04"], required=True)
-    ap.add_argument("--conjunto", choices=["v03", "v04"], default="v03", help="cenários (v04 = sintéticos PX21–PX42)")
+    ap.add_argument("--variante", choices=["baseline", "prototipo", "v04b", "v04", "v042"], required=True)
+    ap.add_argument("--conjunto", choices=["v03", "v04", "v042"], default="v03", help="cenários (v04 = PX21–PX42; v042 = PX43–PX56)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--cenarios", default="", help="ids separados por vírgula (padrão: todos)")
     ap.add_argument("--rotulo", default="")
@@ -210,6 +212,9 @@ def main():
     if args.conjunto == "v04":
         from cenarios_v04 import CENARIOS as base  # noqa: N811
         Relogio.DATA = (2026, 11, 28)
+    elif args.conjunto == "v042":
+        from cenarios_v042 import CENARIOS as base  # noqa: N811
+        Relogio.DATA = (2026, 11, 29)
     escolhidos = [c for c in base if not args.cenarios or c["id"] in args.cenarios.split(",")]
     inicio = time.time()
     vram_antes = vram_mib()

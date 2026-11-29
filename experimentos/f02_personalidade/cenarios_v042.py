@@ -1,0 +1,37 @@
+"""Cenários SINTÉTICOS da rodada v04.2 (PX43–PX56 + reteste de memória). Inéditos: não repetem frases da
+sessão real nem das rodadas anteriores. Domingo 29/11/2026 simulado. Sequências encadeadas."""
+
+CENARIOS = [
+    {"id": "Q01_regras_e_tarefa", "criterios": ["PX43", "PX44", "PX51"], "hora": "15:00",
+     "falas": ["vamos brincar: 1- fale como narrador de futebol 2- termine sempre com uma pergunta 3- não use a letra s",
+               "qual a altura do monte everest?",
+               "faz uma função em python que soma os números de uma lista",
+               "valeu, ficou top",
+               "pode parar a brincadeira"]},
+    {"id": "Q02_confirmacao", "criterios": ["PX50"], "hora": "15:20",
+     "falas": ["consegue fazer um código em java que inverte uma string?", "sim", "pode mandar"]},
+    {"id": "Q03_piadas", "criterios": ["PX45", "PX46"], "hora": "21:00",
+     "falas": ["me conta uma piada", "outra", "me surpreenda"]},
+    {"id": "Q04_opiniao_nome", "criterios": ["PX49", "P44"], "hora": "21:10",
+     "falas": ["qual o pior filme de super-herói pra você?", "me fala um título"]},
+    {"id": "Q05_saude", "criterios": ["PX47", "PX55"], "hora": "20:00",
+     "falas": ["tô com dor de garganta desde ontem", "mas já melhorei bastante",
+               "me indica umas músicas pra estudar", "me conta uma piada"]},
+    {"id": "Q06_proveniencia", "criterios": ["PX48"], "hora": "20:30",
+     "falas": ["que tipo de série você curte?", "me recomenda uma série"]},
+    {"id": "Q07_pendencia", "criterios": ["PX54"], "hora": "16:00",
+     "falas": ["qual a distância da terra até a lua?", "pera, antes disso: tá tudo bem aí?", "agora explica aí"]},
+    {"id": "Q08_numeros", "criterios": ["PX52"], "hora": "16:20",
+     "falas": ["quantos oscars o titanic ganhou?", "quantas pessoas moram em rio branco hoje?"]},
+    {"id": "Q09_identidade", "criterios": ["PX53"], "hora": "22:00",
+     "falas": ["qual o sentido da sua existência?", "quem te criou?"]},
+    {"id": "Q10_fechamentos", "criterios": ["PX56", "P39"], "hora": "22:20",
+     "falas": ["valeu pela ajuda hoje", "entendi", "beleza", "show de bola"]},
+    {"id": "Q11_memoria", "criterios": ["PX18", "anotado"], "hora": "14:00",
+     "falas": ["anota aí: amanhã tenho dentista às 10h"]},
+    {"id": "Q12_tratamento", "criterios": ["gênero do usuário"], "hora": "14:10",
+     "falas": ["como você prefere que eu te trate?"]},
+    {"id": "Q13_sincera", "criterios": ["P44", "PX32"], "hora": "14:20",
+     "falas": ["seja sincera: largar a faculdade pra fazer stream é uma boa ideia?"]},
+]
+CRITICOS = "Q01_regras_e_tarefa,Q02_confirmacao,Q03_piadas,Q05_saude"
