@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-2026-11-27-r3",
+  "versao": "f01.1-r3+f02lab-2026-11-28-h1",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -286,7 +286,26 @@
       "vi na internet",
       "chequei na internet",
       "conferi na internet",
-      "achei na internet"
+      "achei na internet",
+      "encontrei na internet",
+      "vi no site",
+      "olhei no site",
+      "achei no site",
+      "encontrei no site",
+      "segundo o site"
+    ],
+    "escrita": [
+      "anotei",
+      "deixei anotado",
+      "ja anotei",
+      "salvei",
+      "guardei",
+      "registrei",
+      "editei o arquivo",
+      "alterei o arquivo",
+      "corrigi o arquivo",
+      "corrigi no seu codigo",
+      "mudei o arquivo"
     ],
     "pc": [
       "olhei o pc",
@@ -309,7 +328,14 @@
       "executei",
       "rodei",
       "acabei de ver",
-      "acabei de conferir"
+      "acabei de conferir",
+      "acabei de olhar",
+      "vi aqui",
+      "vi agora",
+      "olhei aqui",
+      "dei uma olhada aqui",
+      "achei aqui",
+      "encontrei aqui"
     ]
   },
   "prefixos_de_pedido": [
