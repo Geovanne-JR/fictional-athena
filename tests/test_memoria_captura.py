@@ -73,8 +73,8 @@ def fatos(pasta):
     ("pode anotar que estou aprendendo Rust", "estou aprendendo Rust"),
     ("anota: estou estudando grafos", "estou estudando grafos"),
     ("guarda que meu editor é o VS Code", "meu editor é o VS Code"),
-    ("anota que estou estudando estruturas de dados e algoritmos", "estou estudando estruturas de dados e algoritmos"),
     ("anota que estudo C++", "estudo C++"),
+    ("Anota que estudo história do trabalho.", "estudo história do trabalho"),   # 3ª revisão: sem falso positivo
     ("anota que estou lendo O Senhor dos Anéis", "estou lendo O Senhor dos Anéis"),
 ])
 def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
@@ -93,7 +93,7 @@ def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     ("você anota que estudo grafos?", "pergunta"),
     ("anota e guarda que estudo grafos", "pedidos_multiplos"),
     ("anota que estudo grafos. Pesquisa o placar", "pedido_misto"),
-    ("anota que estou estudando grafos e que trabalho com Java", "fatos_multiplos"),
+    ("anota que estou estudando grafos e que trabalho com Java", "fato_composto"),
     ("anota isso", "fato_nao_admitido"),
     ("anota que eu acho que vai chover", "fato_nao_admitido"),
     ("anota que gosto de pizza sem cebola", "negacao_no_fato"),
@@ -106,7 +106,7 @@ def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     # revisão independente (Codex): frases que passavam na r1
     ("Exemplo de comando, anota que estudo grafos.", "preambulo"),
     ("Anota que estudo grafos contanto que isso fique entre nós.", "fato_com_local"),
-    ("Anota que estudo grafos e trabalho com Java.", "fatos_multiplos"),
+    ("Anota que estudo grafos e trabalho com Java.", "fato_composto"),
     ("anota que estudo grafos. Valeu", "fatos_multiplos"),
     ("Anota que uso insulina.", "fato_nao_admitido"),
     ("Anota que estudo na Escola Municipal Horizonte.", "fato_com_local"),
@@ -114,7 +114,11 @@ def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     # segunda revisão (Codex)
     ("Anota que estudo grafos, desenho mapas.", "fato_composto"),
     ("Anota que estudo matemática na Escola Municipal Horizonte.", "fato_com_local"),
-    ("anota que estudo grafos e eu gosto de café", "fatos_multiplos"),
+    ("anota que estudo grafos e eu gosto de café", "fato_composto"),
+    # terceira revisão (Codex): coordenação no complemento = mais de um fato
+    ("Anota que estudo grafos e ensino cálculo.", "fato_composto"),
+    ("anota que estou estudando estruturas de dados e algoritmos", "fato_composto"),   # falso positivo aceito
+    ("não anota que estudo grafos. Pesquisa grafos", "pedido_misto"),                 # outro pedido nunca é engolido
 ])
 def test_pedido_impedido_ou_fato_nao_comum_e_recusado(texto, motivo):
     d = pv.decidir_captura(texto, pv.abrir_turno(texto, REG))
@@ -402,3 +406,28 @@ def test_pedido_misto_nao_toma_o_turno(tmp_path, captura):
     assert contexto is not None and "NADA foi gravado" in contexto        # o modelo atende o resto
     assert desfechos[0]["nome"] == "memoria" and desfechos[0]["desfecho"] in ("recusado", "indisponivel")
     assert not fatos(tmp_path) and "Anotei" not in texto                   # "anotei" sem gravação: retido
+
+
+def test_pedido_misto_executa_a_busca_de_verdade(tmp_path, monkeypatch):
+    from athena import ferramentas as fer, rede
+    from athena.cerebro import ChamadaFerramenta
+    saidas = []
+    monkeypatch.setattr(fer, "LER_AUTOMATICO", 0)
+    monkeypatch.setattr(fer, "_buscar", lambda lib, tipo, ctx: saidas.append(rede.conteudo(lib, ctx))
+                        or [{"title": "t", "href": "https://ge.globo.com/x", "body": "b"}])
+
+    class ComBusca(CerebroFalso):
+        def __init__(self):
+            super().__init__()
+            self.rodadas = [[Evento("ferramentas", [ChamadaFerramenta("buscar_web", {"consulta": "grafos"})])],
+                            [Evento("texto", "Achei sobre grafos.")]]
+
+        def conversar(self, mensagens, ferramentas=None, pensar=False):
+            self.enviadas.append(mensagens)
+            yield from self.rodadas.pop(0)
+    cfg = dataclasses.replace(carregar(), pasta_dados=tmp_path, memoria_captura=True)
+    a = nucleo.Athena(cfg)
+    a.cerebro, a.registro = ComBusca(), s.registro()
+    eventos = list(a.responder("não anota que estudo grafos. Pesquisa grafos"))
+    assert saidas == ["grafos"] and not fatos(tmp_path)
+    assert "Achei sobre grafos." in "".join(e.dado for e in eventos if e.tipo == "texto")

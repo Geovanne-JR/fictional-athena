@@ -783,10 +783,7 @@ _ABERTURA_DO_FATO = frozenset({"que", "ai"})
 _CONECTIVOS = frozenset({"que", "se", "quando", "contanto", "desde", "caso", "porque", "pois", "mas", "porem",
                          "embora", "enquanto", "senao", "apesar", "conforme", "salvo", "exceto", "ou"})
 _LOCATIVOS = frozenset({"em", "na", "no", "nas", "nos", "num", "numa"})  # "estudo na Escola X": lugar dele
-# "... e <isto>": começo de OUTRA proposição (verbo em 1ª pessoa ou possessivo), não um item da mesma lista.
-_INICIO_DE_PROPOSICAO = frozenset({"estou", "to", "estudo", "aprendo", "leio", "gosto", "prefiro", "meu", "minha",
-                                   "trabalho", "uso", "faco", "moro", "tenho", "sou", "vou", "fui", "quero",
-                                   "comprei", "fiz", "comecei", "terminei", "eu"})
+_COORDENACAO = re.compile(r"(?<![^\W_])(?:e|ou|nem)(?![^\W_])", re.I)  # palavra inteira, sem acento
 
 
 @dataclass(frozen=True)
@@ -820,13 +817,13 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
             return DecisaoCaptura(False, motivo="sem_pedido")
         if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
             return DecisaoCaptura(True, motivo="sem_contexto")
+        if len(intencoes) > len(anotar):
+            return DecisaoCaptura(True, motivo="pedido_misto")   # r4: outro pedido na mensagem nunca é engolido
         if len(anotar) > 1:
             return DecisaoCaptura(True, motivo="pedidos_multiplos")
         it = anotar[0]
         if not it.inequivoca:
             return DecisaoCaptura(True, motivo=it.impedimentos[0])
-        if len(intencoes) > 1:
-            return DecisaoCaptura(True, motivo="pedido_misto")
         if "?" in texto:
             return DecisaoCaptura(True, motivo="pergunta")
         if any(e.tipo in _IMPEDE_ESCRITA for e in analise.evidencias):
@@ -867,15 +864,15 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
             return DecisaoCaptura(True, motivo="fato_longo")
         if any(p in _LOCATIVOS for p in complemento):
             return DecisaoCaptura(True, motivo="fato_com_local")
-        if any(p in _INICIO_DE_PROPOSICAO for p in complemento[1:]):
-            return DecisaoCaptura(True, motivo="fatos_multiplos")
+        # r4 (3ª revisão): sem análise sintática não dá para separar "dados e algoritmos" (um sintagma) de
+        # "grafos e ensino cálculo" (duas orações). Regra estrutural: o complemento não tem coordenação.
+        # Um fato por pedido; "é" acentuado (cópula) não é a conjunção "e".
+        if _COORDENACAO.search(fato[len(" ".join(palavras[:len(moldura)])):]):
+            return DecisaoCaptura(True, motivo="fato_composto")
         if any(p in _CONECTIVOS for p in complemento):
             return DecisaoCaptura(True, motivo="fato_composto")
         if any(tuple(palavras[k:k + len(m)]) == m for m in listas["fatos_comuns"] for k in range(1, len(palavras))
                if k >= len(moldura)):
-            return DecisaoCaptura(True, motivo="fatos_multiplos")       # "... e trabalho com Java"
-        if any(complemento[k] == "e" and complemento[k + 1] in _INICIO_DE_PROPOSICAO
-               for k in range(len(complemento) - 1)):
             return DecisaoCaptura(True, motivo="fatos_multiplos")       # "... e trabalho com Java"
         if complemento[0] in _LOCATIVOS:
             return DecisaoCaptura(True, motivo="fato_com_local")
