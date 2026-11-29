@@ -86,9 +86,11 @@ def vram_mib() -> int | None:
 class Relogio:
     """Substitui `datetime` dentro do núcleo: hora fixa do cenário, avançando 45 s por turno."""
 
+    DATA = (2026, 11, 25)  # quarta-feira (conjunto v03); o conjunto v04 usa sábado 28/11/2026
+
     def __init__(self, hora: str):
         h, m = map(int, hora.split(":"))
-        self.atual = _dt.datetime(2026, 11, 25, h, m)  # quarta-feira fixa
+        self.atual = _dt.datetime(*self.DATA, h, m)
 
     def avancar(self):
         self.atual += _dt.timedelta(seconds=45)
@@ -105,9 +107,11 @@ def montar_config(variante: str, seed: int, pasta: Path):
     persona = cfg.arquivo_persona
     if variante == "prototipo":
         persona = RAIZ / "config" / "persona_v03.md"
+    elif variante in ("v04b", "v04"):
+        persona = RAIZ / "config" / "persona_v04.md"
     extras = {}
     if "personalidade" in {f.name for f in dataclasses.fields(cfg)}:
-        extras["personalidade"] = "v03" if variante == "prototipo" else "base"
+        extras["personalidade"] = {"prototipo": "v03", "v04b": "v04b", "v04": "v04"}.get(variante, "base")
     return dataclasses.replace(
         cfg, pasta_dados=pasta, ferramentas_ativas=False, diario_v1=False,
         arquivo_perfil=AQUI / "perfil_sintetico.md", arquivo_persona=persona,
@@ -140,14 +144,19 @@ def rodar_cenario(cen: dict, variante: str, seed: int) -> dict:
         turnos = []
         for fala in cen["falas"]:
             texto, avisos, metricas = "", [], {}
+            t0, exibida = time.perf_counter(), None
             for ev in athena.responder(fala):
                 if ev.tipo == "texto":
+                    if exibida is None and ev.dado.strip():  # 1ª palavra que o usuário VÊ (após a retenção)
+                        exibida = round(time.perf_counter() - t0, 2)
                     texto += ev.dado
                 elif ev.tipo == "aviso":
                     avisos.append(ev.dado)
                 elif ev.tipo == "metricas":
                     metricas = ev.dado
             contexto_tokens = estimar_tokens(athena.system["content"]) + athena.memoria._total()
+            metricas = {**metricas, "primeira_palavra_exibida_s": exibida,
+                        "turno_total_s": round(time.perf_counter() - t0, 2)}
             turnos.append({"usuario": fala, "athena": texto.strip(), "avisos": avisos, "metricas": metricas,
                            "contexto_tokens_estimado": contexto_tokens, "vram_mib": vram_mib(),
                            "estado": athena.motor.resumo(relogio.now()), "analise": analisar(texto)})
@@ -188,7 +197,8 @@ def resumir(cenarios: list[dict]) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variante", choices=["baseline", "prototipo"], required=True)
+    ap.add_argument("--variante", choices=["baseline", "prototipo", "v04b", "v04"], required=True)
+    ap.add_argument("--conjunto", choices=["v03", "v04"], default="v03", help="cenários (v04 = sintéticos PX21–PX42)")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--cenarios", default="", help="ids separados por vírgula (padrão: todos)")
     ap.add_argument("--rotulo", default="")
@@ -196,7 +206,11 @@ def main():
     if sys.platform == "win32":  # impede a suspensão SÓ enquanto este processo roda (não muda o plano de energia)
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-    escolhidos = [c for c in CENARIOS if not args.cenarios or c["id"] in args.cenarios.split(",")]
+    base = CENARIOS
+    if args.conjunto == "v04":
+        from cenarios_v04 import CENARIOS as base  # noqa: N811
+        Relogio.DATA = (2026, 11, 28)
+    escolhidos = [c for c in base if not args.cenarios or c["id"] in args.cenarios.split(",")]
     inicio = time.time()
     vram_antes = vram_mib()
     cenarios = [rodar_cenario(c, args.variante, args.seed) for c in escolhidos]

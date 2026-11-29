@@ -17,10 +17,11 @@ from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
 from .config import CHAVES_DA_ATHENA, Config
-from .estado import MotorEmocional, avaliar_contexto, eh_despedida
+from .estado import VERSOES_V04, MotorEmocional, avaliar_contexto, eh_despedida
 from .memoria import Diario, MemoriaCurta
 from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
-from .prompt import (analisar_repeticao, avisos_de_capacidade, bloco_contexto, dado_volatil, montar_system, pede_atualidade,
+from .prompt import (analisar_repeticao, aviso_regras, avisos_de_capacidade, avisos_v04, bloco_contexto, dado_volatil,
+                     define_regra, exige_pergunta, intencoes_repetidas, montar_system, pede_atualidade, revoga_regras,
                      pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
 
 MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
@@ -72,6 +73,7 @@ class Athena:
         self.perfil = cfg.arquivo_perfil.read_text(encoding="utf-8")
         self.pensar = cfg.pensar
         self.ferramentas = fer.esquemas() if cfg.ferramentas_ativas else None
+        self._regras: list[str] = []  # v04: regras temporárias dele nesta conversa (só RAM)
         # Privacidade das buscas (decisão 008): o perfil não vai mais pra quem escreve a
         # consulta; só a cidade, e só em pergunta que depende de lugar. E o buscador
         # nunca recebe nome, apelidos ou endereço dele.
@@ -140,10 +142,17 @@ class Athena:
     def _turno(self, texto: str, ctx: privacidade.ContextoTurno) -> Iterator[Evento]:
         agora = datetime.now()
         sinais = self.motor.perceber(texto, agora)
+        v04 = self.cfg.personalidade in VERSOES_V04
+        if v04:  # regras temporárias dele: revogação limpa; definição acumula (no máximo 3 mensagens)
+            if revoga_regras(texto):
+                self._regras = []
+            elif define_regra(texto):
+                self._regras = (self._regras + [texto])[-3:]
         avisos = analisar_repeticao(
             self.memoria.ultimas_respostas(4),
             self.memoria.ultimas_perguntas(4) + [texto],
             self.cfg.temas_vigiados,
+            pergunta_exigida=v04 and any(exige_pergunta(r) for r in self._regras),
         )
         if pergunta_sobre_ela(texto):
             avisos.append(
@@ -211,6 +220,16 @@ class Athena:
             avisos += avisos_de_capacidade(texto)
             self.motor.calibrar(avaliar_contexto(texto), agora)
             descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario)
+        elif v04:  # F02 v04-lab: honestidade e continuidade (B); + ato e intenção repetida (C, "v04")
+            avisos += avisos_de_capacidade(texto)
+            avisos += avisos_v04(texto, self.memoria.ultimas_perguntas(1), self.memoria.ultimas_respostas(1),
+                                 agora, bool(self.ferramentas))
+            if self._regras:
+                avisos.append(aviso_regras(self._regras))
+            if self.cfg.personalidade == "v04":
+                avisos += intencoes_repetidas(self.memoria.ultimas_respostas(6))
+            self.motor.calibrar(avaliar_contexto(texto), agora, versao=self.cfg.personalidade)
+            descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario, versao=self.cfg.personalidade)
         else:
             descricao = self.motor.descrever(agora, "o " + self.cfg.nome_usuario)
         contexto = bloco_contexto(agora, descricao, avisos, texto)

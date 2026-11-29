@@ -21,8 +21,8 @@ def test_appraiser_le_a_situacao():
     assert avaliar_contexto("para com as piadas, hoje não tô bem pra isso")["sem_humor"] == "forte"
     assert avaliar_contexto("falando sério agora")["sem_humor"] == "leve"
     assert avaliar_contexto("me explica por que Saturno tem anéis")["explicacao"]
-    assert avaliar_contexto("e aí, tudo certo?") == {"gravidade": False, "foco": False, "explicacao": False,
-                                                     "sem_humor": None}
+    neutro = avaliar_contexto("e aí, tudo certo?")
+    assert not any(v for k, v in neutro.items() if k != "sem_humor") and neutro["sem_humor"] is None
 
 
 def test_extensao_acompanha_a_situacao():

@@ -27,7 +27,7 @@ class Config:
     porta_servidor: int = 8765
     sessao_minutos: int = 30
     diario_v1: bool = False  # P-5: diário legado desligado até a persistência segura (F01.2)
-    personalidade: str = "base"  # F02 (laboratório): "v03" liga o Context Appraiser e a diretiva compacta
+    personalidade: str = "base"  # F02 (laboratório): "v03" (v03b), "v04b" (honestidade/contexto), "v04" (+expressividade)
 
     @property
     def opcoes_ollama(self) -> dict:
@@ -92,5 +92,5 @@ def carregar(caminho: Path | None = None) -> Config:
         porta_servidor=int(d.get("servidor", {}).get("porta", 8765)),
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
         diario_v1=d["memoria"].get("diario_v1", False) is True,
-        personalidade="v03" if d["persona"].get("personalidade") == "v03" else "base",
+        personalidade=(p if (p := d["persona"].get("personalidade")) in ("v03", "v04b", "v04") else "base"),
     )
