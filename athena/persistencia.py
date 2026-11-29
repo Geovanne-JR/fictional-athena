@@ -41,6 +41,7 @@ TIPOS_DE_ORIGEM = ("pedido_explicito",)
 CANAIS = ("terminal", "web", "teste")
 _TURNO = re.compile(r"^[0-9a-f]{1,32}$")
 _IMPRESSAO = b"athena-impressao-chave-v1"
+PREFIXO_CHAVE_FATO = "f1-"   # F03.1: chaves derivadas por `chave_do_fato`, reservadas à captura
 
 _ESQUEMA = (
     "CREATE TABLE IF NOT EXISTS meta(chave TEXT PRIMARY KEY, valor TEXT NOT NULL)",
@@ -266,7 +267,7 @@ class Armazem:
 
     # ── escrita ──
     def gravar(self, chave: str, valor: str, *, origem: str, turno: str, canal: str = "teste",
-               tipo: str = "pedido_explicito", apelidos: tuple[str, ...] = ()) -> Resultado:
+               tipo: str = "pedido_explicito", apelidos: tuple[str, ...] = (), _captura: bool = False) -> Resultado:
         """I1 + I7 + I8: classificação da operação inteira ANTES de abrir a transação; fato,
         proveniência estruturada, apelidos e evento num COMMIT; CONFIRMADO só depois dele.
         O texto de origem não é guardado: só o HMAC do texto sanitizado (referência verificável)."""
@@ -284,6 +285,10 @@ class Armazem:
         if veredito != "ok":
             return Resultado(NOME, Desfecho.RECUSADO, {"erro": "dado protegido não é gravado"}, veredito)
         nomes = [normalizar(chave), *(normalizar(a) for a in apelidos)]
+        if any(n.startswith(PREFIXO_CHAVE_FATO) for n in nomes[1:]) or \
+                (nomes[0].startswith(PREFIXO_CHAVE_FATO) and not _captura):
+            # F03.1: o espaço de chaves da captura é reservado a `gravar_fato` (chave derivada do valor)
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "chave reservada"}, "campos_invalidos")
         if len(set(nomes)) != len(nomes):
             return Resultado(NOME, Desfecho.RECUSADO, {"erro": "apelido repetido"}, "campos_invalidos")
         d = self._digest(valor)
@@ -322,7 +327,7 @@ class Armazem:
     def chave_do_fato(self, valor: str) -> str:
         """F03.1: chave opaca derivada do valor normalizado (HMAC com domínio próprio). Mesmo valor
         normalizado → mesma chave; o chamador não inventa chaves nem guarda uma segunda referência."""
-        return "f1-" + self._hmac("chave-fato-v1", normalizar(valor)).hex()[:40]
+        return PREFIXO_CHAVE_FATO + self._hmac("chave-fato-v1", normalizar(valor)).hex()[:40]
 
     def gravar_fato(self, valor: str, *, origem: str, turno: str, canal: str = "teste") -> Resultado:
         """Captura explícita (F03.1) pelo MESMO caminho de `gravar` (I1, I7, I8, tombstone). Chave já
@@ -332,11 +337,40 @@ class Armazem:
             return self._indisponivel()
         if not isinstance(valor, str):
             return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
-        r = self.gravar(self.chave_do_fato(valor), valor, origem=origem, turno=turno, canal=canal)
-        if r.desfecho == Desfecho.RECUSADO and r.motivo == "chave_existente":
+        chave = self.chave_do_fato(valor)
+        r = self.gravar(chave, valor, origem=origem, turno=turno, canal=canal, _captura=True)
+        if not (r.desfecho == Desfecho.RECUSADO and r.motivo == "chave_existente"):
+            return r
+        # Chave ocupada: confere a equivalência (mesmo HMAC de valor) sob a trava, sem confiar só na chave.
+        try:
+            igual = self._mesmo_valor(chave, valor)
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        if igual:  # nada novo foi escrito: evidência própria, NÃO é "gravacao" (não libera "anotei")
             return Resultado(NOME, Desfecho.CONFIRMADO, {"ja_existia": True}, "ja_existia",
-                             evidencias=frozenset({"gravacao"}))
-        return r
+                             evidencias=frozenset({"memoria_existente"}))
+        return Resultado(NOME, Desfecho.RECUSADO, {"erro": "chave ocupada por outro valor"}, "chave_conflitante")
+
+    def _mesmo_valor(self, chave: str, valor: str) -> bool:
+        db = self.db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            linha = _um(db.execute("SELECT digest FROM fatos WHERE chave=?", (normalizar(chave),)))
+            db.execute("COMMIT")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        return bool(linha) and hmac.compare_digest(linha[0], self._digest(valor))
+
+    def possui_fato(self, valor: str) -> bool | None:
+        """Conferência depois de um erro de captura: o fato está gravado? None = não deu para saber."""
+        if not self.aberto or not isinstance(valor, str):
+            return None
+        try:
+            return self._mesmo_valor(self.chave_do_fato(valor), valor)
+        except sqlite3.Error:
+            return None
 
     def _buscar(self, chave: str):
         n = normalizar(chave)

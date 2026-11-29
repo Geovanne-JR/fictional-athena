@@ -45,10 +45,12 @@ def athena(tmp_path, captura=True, resposta="Anotei."):
 
 
 def falar(a, texto):
+    antes = len(a.cerebro.enviadas)
     eventos = list(a.responder(texto))
     texto_saida = "".join(e.dado for e in eventos if e.tipo == "texto")
     desfechos = [e.dado for e in eventos if e.tipo == "desfecho"]
-    contexto = next(m["content"] for m in reversed(a.cerebro.enviadas[-1]) if m["role"] == "user")
+    chamou = len(a.cerebro.enviadas) > antes            # o turno de captura NÃO chama o modelo
+    contexto = next(m["content"] for m in reversed(a.cerebro.enviadas[-1]) if m["role"] == "user") if chamou else None
     return texto_saida, desfechos, contexto, eventos
 
 
@@ -89,16 +91,24 @@ def test_pedido_explicito_de_fato_comum_e_admitido(texto, fato):
     ("você anota que estudo grafos?", "pergunta"),
     ("anota e guarda que estudo grafos", "pedidos_multiplos"),
     ("anota que estudo grafos. Pesquisa o placar", "pedido_misto"),
-    ("anota que estou estudando grafos e que trabalho com Java", "fatos_multiplos"),
+    ("anota que estou estudando grafos e que trabalho com Java", "fato_composto"),
     ("anota isso", "fato_nao_admitido"),
     ("anota que eu acho que vai chover", "fato_nao_admitido"),
     ("anota que gosto de pizza sem cebola", "negacao_no_fato"),
     ("anota que estou estudando para a cirurgia", "tema_sensivel"),
-    ("anota que estou fazendo terapia", "tema_sensivel"),
+    ("anota que estou lendo sobre depressão", "tema_sensivel"),
     ("anota que gosto de ir na igreja", "tema_sensivel"),
     ("anota que estou estudando Fulano Silva Souza", "dado_protegido"),
-    (f"anota que meu editor é {s.EMAIL}", "dado_protegido"),
+    ("anota que meu editor é o Fufu", "dado_protegido"),
     ("anota que " + "estudo muito " * 12, "fato_longo"),
+    # revisão independente (Codex): frases que passavam na r1
+    ("Exemplo de comando, anota que estudo grafos.", "preambulo"),
+    ("Anota que estudo grafos contanto que isso fique entre nós.", "fato_composto"),
+    ("Anota que estudo grafos e trabalho com Java.", "fatos_multiplos"),
+    ("anota que estudo grafos. Valeu", "fatos_multiplos"),
+    ("Anota que uso insulina.", "fato_nao_admitido"),
+    ("Anota que estudo na Escola Municipal Horizonte.", "fato_com_local"),
+    ("anota que estudo grafos ou álgebra", "fato_composto"),
 ])
 def test_pedido_impedido_ou_fato_nao_comum_e_recusado(texto, motivo):
     d = pv.decidir_captura(texto, pv.abrir_turno(texto, REG))
@@ -125,19 +135,26 @@ def test_contexto_fechado_ou_encerrado_nao_captura():
 
 
 # ═════════ núcleo: captura de ponta a ponta ═════════
-def test_captura_grava_uma_vez_e_o_contexto_diz_a_verdade(tmp_path):
+def test_captura_grava_uma_vez_e_o_nucleo_responde_do_resultado(tmp_path):
     a = athena(tmp_path)
     texto, desfechos, contexto, _ = falar(a, PEDIDO)
     assert fatos(tmp_path) == [FATO]
     assert desfechos == [{"nome": "memoria", "desfecho": "confirmado", "motivo": ""}]
-    assert "FOI GRAVADO" in contexto and texto == "Anotei."          # alegação com evidência real passa
+    assert texto == nucleo.RESPOSTA_GRAVADA and contexto is None    # resposta do núcleo, sem o modelo
+    assert a.memoria.mensagens()[-1]["content"] == nucleo.RESPOSTA_GRAVADA
 
 
-def test_memoria_desligada_nao_abre_nem_grava_e_retem_anotei(tmp_path):
+def test_memoria_desligada_nao_abre_nem_grava_e_diz_isso(tmp_path):
     a = athena(tmp_path, captura=False)
-    texto, desfechos, contexto, eventos = falar(a, PEDIDO)
+    texto, desfechos, contexto, _ = falar(a, PEDIDO)
     assert fatos(tmp_path) is None and not (tmp_path / "memoria").exists()
-    assert desfechos[0]["desfecho"] == "indisponivel" and "DESLIGADA" in contexto
+    assert desfechos[0]["desfecho"] == "indisponivel" and texto == nucleo.RESPOSTA_DESLIGADA and contexto is None
+
+
+@pytest.mark.parametrize("fala", ["Anotei.", "Já pus isso na memória.", "Tá na minha memória.", "Guardei."])
+def test_alegacao_de_anotar_fora_do_turno_de_captura_e_retida(tmp_path, fala):
+    a = athena(tmp_path, resposta=fala)
+    texto, _, _, eventos = falar(a, "valeu pela ajuda")
     assert texto == "" and any("anotação" in e.dado for e in eventos if e.tipo == "aviso")
 
 
@@ -147,9 +164,9 @@ def test_config_padrao_tem_captura_desligada():
 
 def test_recusa_nao_grava_e_anotei_e_retido(tmp_path):
     a = athena(tmp_path)
-    texto, desfechos, contexto, _ = falar(a, "anota que estou fazendo terapia")
+    texto, desfechos, contexto, _ = falar(a, "anota que estou estudando para a cirurgia")
     assert not fatos(tmp_path) and desfechos[0]["desfecho"] == "recusado" and desfechos[0]["motivo"] == "tema_sensivel"
-    assert "NADA foi gravado" in contexto and "sensível" in contexto and texto == ""
+    assert texto.startswith("Não anotei:") and "sensível" in texto and contexto is None
 
 
 def test_conversa_comum_nao_toca_no_armazem(tmp_path):
@@ -162,7 +179,7 @@ def test_duplicata_e_atomica_e_informada(tmp_path):
     a = athena(tmp_path)
     falar(a, PEDIDO)
     texto, desfechos, contexto, _ = falar(a, "anota que  ESTOU estudando estruturas de dados")  # mesma normalização
-    assert fatos(tmp_path) == [FATO] and desfechos[0]["motivo"] == "ja_existia" and "JÁ ESTAVA" in contexto
+    assert fatos(tmp_path) == [FATO] and desfechos[0]["motivo"] == "ja_existia" and texto == nucleo.RESPOSTA_JA_EXISTIA
 
 
 def test_tombstone_impede_ressurreicao(tmp_path):
@@ -170,7 +187,7 @@ def test_tombstone_impede_ressurreicao(tmp_path):
     falar(a, PEDIDO)
     assert a._arm.esquecer(a._arm.chave_do_fato(FATO)).confirmado
     texto, desfechos, contexto, _ = falar(a, PEDIDO)
-    assert fatos(tmp_path) == [] and desfechos[0]["motivo"] == "valor_esquecido" and texto == ""
+    assert fatos(tmp_path) == [] and desfechos[0]["motivo"] == "valor_esquecido" and "esquecido" in texto
 
 
 def test_falha_do_armazem_nao_confirma(tmp_path, monkeypatch):
@@ -181,14 +198,15 @@ def test_falha_do_armazem_nao_confirma(tmp_path, monkeypatch):
             raise sqlite3.OperationalError("disco cheio")
     a._armazem()._queda = quebra
     texto, desfechos, contexto, _ = falar(a, PEDIDO)
-    assert fatos(tmp_path) == [] and desfechos[0]["desfecho"] == "falhou" and "FALHOU" in contexto and texto == ""
+    assert fatos(tmp_path) == [] and desfechos[0]["desfecho"] == "falhou" and texto == nucleo.RESPOSTA_FALHOU
 
 
 def test_armazem_que_nao_abre_falha_sem_gravar(tmp_path, monkeypatch):
     monkeypatch.setattr(pe, "Armazem", lambda *a, **k: (_ for _ in ()).throw(pe.ErroArmazem("chave divergente")))
     a = athena(tmp_path)
     texto, desfechos, _, _ = falar(a, PEDIDO)
-    assert desfechos[0] == {"nome": "memoria", "desfecho": "falhou", "motivo": "armazem_indisponivel"} and texto == ""
+    assert desfechos[0] == {"nome": "memoria", "desfecho": "falhou", "motivo": "armazem_indisponivel"}
+    assert texto == nucleo.RESPOSTA_FALHOU and a._arm is None
 
 
 def test_reinicio_preserva_o_fato_e_a_duplicata(tmp_path):
@@ -245,3 +263,93 @@ def test_gravar_fato_deriva_chave_opaca_e_estavel(tmp_path):
     assert r.confirmado and r.dados == {"ja_existia": True}
     arm.fechar()
     assert arm.gravar_fato(FATO, origem=PEDIDO, turno="a3").desfecho == Desfecho.INDISPONIVEL
+
+
+# ═════════ revisão independente (Codex): bloqueadores e riscos da r1 ═════════
+def test_erro_depois_do_commit_e_conferido_e_confirmado(tmp_path):
+    a = athena(tmp_path)
+
+    def quebra(ponto):
+        if ponto == "gravar:apos_commit":
+            raise RuntimeError("queda depois do commit")
+    a._armazem()._queda = quebra
+    texto, desfechos, _, _ = falar(a, PEDIDO)
+    assert fatos(tmp_path) == [FATO] and desfechos[0]["motivo"] == "verificado_apos_erro"
+    assert texto == nucleo.RESPOSTA_GRAVADA
+
+
+def test_erro_sem_como_conferir_e_indeterminado(tmp_path, monkeypatch):
+    a = athena(tmp_path)
+    arm = a._armazem()
+    monkeypatch.setattr(arm, "gravar_fato", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    monkeypatch.setattr(arm, "possui_fato", lambda *x, **k: None)
+    texto, desfechos, _, _ = falar(a, PEDIDO)
+    assert desfechos[0]["desfecho"] == "pendente" and texto == nucleo.RESPOSTA_INDETERMINADA
+
+
+def test_espaco_de_chaves_da_captura_e_reservado(tmp_path):
+    arm = pe.Armazem(tmp_path, REG)
+    k = arm.chave_do_fato(FATO)
+    assert arm.gravar(k, "outro valor sintetico", origem="anota que x", turno="a1").motivo == "campos_invalidos"
+    assert arm.gravar("jogo", "xadrez sintetico", origem="anota que x", turno="a1",
+                      apelidos=(k,)).motivo == "campos_invalidos"
+    assert arm.gravar(k.upper(), "outro valor sintetico", origem="anota que x", turno="a1").motivo == "campos_invalidos"
+
+
+def test_chave_ocupada_por_outro_valor_nao_vira_ja_existia(tmp_path):
+    arm = pe.Armazem(tmp_path, REG)
+    assert arm.gravar(arm.chave_do_fato(FATO), "outro valor sintetico", origem="anota que x", turno="a1",
+                      _captura=True).confirmado                    # só por dentro (simula corrupção do namespace)
+    r = arm.gravar_fato(FATO, origem=PEDIDO, turno="a2")
+    assert r.desfecho == Desfecho.RECUSADO and r.motivo == "chave_conflitante"
+
+
+def test_duplicata_nao_e_evidencia_de_gravacao(tmp_path):
+    arm = pe.Armazem(tmp_path, REG)
+    assert arm.gravar_fato(FATO, origem=PEDIDO, turno="a1").evidencias == {"gravacao"}
+    assert arm.gravar_fato(FATO, origem=PEDIDO, turno="a2").evidencias == {"memoria_existente"}
+
+
+def test_diario_ligado_nao_recebe_o_fato(tmp_path):
+    cfg = dataclasses.replace(carregar(), pasta_dados=tmp_path, memoria_captura=True, ferramentas_ativas=False,
+                              diario_v1=True)
+    a = nucleo.Athena(cfg)
+    a.cerebro, a.registro = CerebroFalso(), s.registro()
+    falar(a, PEDIDO)
+    diario = "".join(f.read_text(encoding="utf-8") for f in (tmp_path / "conversas").glob("*.jsonl"))
+    assert "estruturas" not in diario and "[pedido de anotação]" in diario
+
+
+def test_instancia_compartilhada_entre_threads(tmp_path):
+    a = athena(tmp_path)
+    falas = [f"anota que estou estudando assunto{i} sintetico" for i in range(6)]
+    barreira, erros = threading.Barrier(len(falas)), []
+
+    def f(t):
+        barreira.wait()
+        try:
+            list(a.responder(t))
+        except Exception as exc:  # noqa: BLE001
+            erros.append(repr(exc))
+    threads = [threading.Thread(target=f, args=(t,)) for t in falas]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert erros == [] and sorted(fatos(tmp_path)) == sorted(t.removeprefix("anota que ") for t in falas)
+
+
+def test_proibicao_de_gravar_nao_tira_a_busca():
+    ctx = pv.abrir_turno("Não grava áudio. Pesquisa grafos.", REG)
+    assert ctx.valido and any(p.escopo == "consulta" for p in ctx.permissoes)
+
+
+def test_recurso_sem_as_listas_da_memoria_continua_valido(tmp_path):
+    from athena import lexico
+    dados = json.loads(lexico.CAMINHO_RECURSOS.read_text(encoding="utf-8")) if hasattr(lexico, "CAMINHO_RECURSOS") \
+        else json.loads((pe.Path(lexico.__file__).parent / "recursos" / "lexico_pt_br.json").read_text(encoding="utf-8"))
+    for nome in ("pedido_anotacao", "fatos_comuns", "temas_sensiveis", "recusas_de_memoria"):
+        dados.pop(nome)
+    rec = lexico.validar_recursos(dados)
+    assert rec.disponivel and rec.listas["pedido_anotacao"] == ()
+    assert lexico.analisar("pesquisa grafos", rec).de(lexico.TipoEvidencia.PEDIDO_BUSCA)

@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-2026-11-27-r3+f03-2026-11-29-m1",
+  "versao": "f01.1-2026-11-27-r3+f03-2026-11-29-m2",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -125,17 +125,13 @@
     "to trabalhando no",
     "estou trabalhando na",
     "to trabalhando na",
-    "trabalho com",
     "meu projeto",
     "meu tcc",
     "minha materia",
     "estou desenvolvendo",
     "to desenvolvendo",
-    "estou fazendo",
-    "to fazendo",
     "gosto de",
     "prefiro",
-    "uso",
     "minha linguagem favorita",
     "meu editor",
     "meu jogo favorito",
@@ -186,6 +182,23 @@
     "genetica",
     "raca",
     "etnia"
+  ],
+  "recusas_de_memoria": [
+    "nao consulte a memoria",
+    "nao consulta a memoria",
+    "nao use a memoria",
+    "nao usa a memoria",
+    "sem usar a memoria",
+    "sem consultar a memoria",
+    "sem a memoria",
+    "nao olha a memoria",
+    "nao olhe a memoria",
+    "nao puxa da memoria",
+    "nao puxe da memoria",
+    "esquece o que eu disse",
+    "esquece o que eu falei",
+    "esquece o que eu te disse",
+    "sem lembrar"
   ],
   "determinantes": [
     "a",
@@ -424,7 +437,18 @@
       "ficou salvo",
       "ficou guardado",
       "vou lembrar",
-      "vou guardar"
+      "vou guardar",
+      "pus na memoria",
+      "coloquei na memoria",
+      "guardei na memoria",
+      "esta na minha memoria",
+      "ta na minha memoria",
+      "salvei na memoria",
+      "pus isso na memoria",
+      "coloquei isso na memoria",
+      "guardei isso",
+      "anotei isso",
+      "salvei isso"
     ]
   },
   "prefixos_de_pedido": [

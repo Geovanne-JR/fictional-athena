@@ -26,10 +26,13 @@ ARQUIVO_RECURSOS = Path(__file__).with_name("recursos") / "lexico_pt_br.json"
 MAX_CARACTERES = 20_000  # acima disso a análise não sustenta autorização (fica incompleta)
 JANELA_NEGACAO = 4       # palavras entre "não" e o verbo que ele nega
 
-_LISTAS = ("pedido_busca", "pedido_leitura", "pedido_anotacao", "fatos_comuns", "temas_sensiveis", "determinantes", "negacoes", "verbos_de_saida", "retratacoes",
+_LISTAS = ("pedido_busca", "pedido_leitura", "determinantes", "negacoes", "verbos_de_saida", "retratacoes",
            "hipoteses", "condicionais_cordiais", "condicoes_futuras", "adverbios_futuros", "citacao_verbal",
            "aspas", "separadores_de_clausula", "prefixos_de_pedido", "molduras_infinitivo", "molduras_subjuntivo",
            "exclusoes_de_escopo", "referencias_indeterminadas")
+# F03 (revisão): listas da memória são OPCIONAIS no recurso. Ausentes → vazias (captura e recuperação
+# ficam indisponíveis, o resto do turno segue igual); presentes e malformadas → recurso inválido.
+_LISTAS_OPCIONAIS = ("pedido_anotacao", "fatos_comuns", "temas_sensiveis", "recusas_de_memoria")
 _PONTUACAO_CLAUSULA = frozenset(".;!?\n")
 URL = r"https?://[^\s<>\"'«»“”]*[^\s<>\"'«»“”.,;:!?)\]}]"
 _TOKEN = re.compile(rf"(?P<url>{URL})|\w+(?:[-'’]\w+)*|[^\w\s]|\n", re.I)
@@ -122,7 +125,8 @@ _AFIRMACOES_MINIMAS = {
 RECURSOS_DE_VERIFICACAO_MINIMOS = Recursos(
     "piso-verificacao-f01.1",
     {"n": "nao"},
-    {nome: (() if nome != "negacoes" else (("nao",), ("nunca",), ("nem",), ("sem",))) for nome in _LISTAS},
+    {nome: (() if nome != "negacoes" else (("nao",), ("nunca",), ("nem",), ("sem",)))
+     for nome in (*_LISTAS, *_LISTAS_OPCIONAIS)},
     {cat: tuple(tuple(x.split()) for x in exprs) for cat, exprs in _AFIRMACOES_MINIMAS.items()},
     disponivel=True,
 )
@@ -169,6 +173,11 @@ def validar_recursos(dados: object) -> Recursos:
         if not all(expressoes):
             raise ValueError(f"expressão vazia depois de normalizar: {nome}")
         listas[nome] = expressoes
+    for nome in _LISTAS_OPCIONAIS:
+        valor = dados.get(nome, [])
+        if not isinstance(valor, list) or not all(isinstance(x, str) and _palavras(x) for x in valor):
+            raise ValueError(f"lista inválida: {nome}")
+        listas[nome] = tuple(_palavras(x) for x in valor)
     afirm = dados.get("afirmacoes_execucao")
     if not isinstance(afirm, dict) or not afirm:
         raise ValueError("afirmações inválidas")
@@ -275,7 +284,9 @@ def analisar(texto: str, recursos: Recursos | None = None) -> AnaliseLexical:
         add(TipoEvidencia.PEDIDO_ANOTACAO, ini, fim, g)
 
     negacoes = _casar(seq, tokens, L["negacoes"])
-    alvos_negaveis = L["verbos_de_saida"] + L["pedido_busca"] + L["pedido_leitura"] + L["pedido_anotacao"]
+    # "anotar" NÃO entra aqui (revisão): proibição é global no roteador e "Não grava áudio. Pesquisa X."
+    # tiraria a busca. A negação do pedido de anotar vem da NEGAÇÃO na mesma cláusula.
+    alvos_negaveis = L["verbos_de_saida"] + L["pedido_busca"] + L["pedido_leitura"]
     verbos = _casar(seq, tokens, alvos_negaveis)
     for ini, fim, g in negacoes:
         add(TipoEvidencia.NEGACAO, ini, fim, g)

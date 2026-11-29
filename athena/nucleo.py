@@ -61,16 +61,14 @@ AVISO_VOLATIL = (
 )
 
 
-# F03.1 — o que a captura explícita realmente fez (o [contexto] nunca afirma mais que o Resultado).
-AVISO_MEMORIA_GRAVADA = ("ele pediu para anotar e o fato FOI GRAVADO na memória (só esse fato, como ele escreveu). "
-                         "Confirme em poucas palavras, sem repetir nenhum outro dado.")
-AVISO_MEMORIA_JA = "ele pediu para anotar, mas esse fato JÁ ESTAVA anotado; nada novo foi gravado. Diga isso em poucas palavras."
-AVISO_MEMORIA_RECUSADA = ("ele pediu para anotar, mas NADA foi gravado: {motivo}. Não diga que anotou nem que vai "
-                          "lembrar; explique em uma frase.")
-AVISO_MEMORIA_FALHOU = ("ele pediu para anotar, mas a gravação FALHOU e nada foi guardado. Não diga que anotou; diga "
-                        "que não conseguiu agora.")
-AVISO_MEMORIA_DESLIGADA = ("ele pediu para anotar, mas a memória está DESLIGADA nesta configuração: nada foi gravado. "
-                           "Não diga que anotou nem que vai lembrar depois.")
+# F03.1 (r2) — turno de captura respondido pelo NÚCLEO a partir do Resultado do armazém, sem o modelo:
+# a resposta nunca afirma mais do que aconteceu e não ecoa o fato.
+RESPOSTA_GRAVADA = "Anotado."
+RESPOSTA_JA_EXISTIA = "Isso já estava anotado; não gravei de novo."
+RESPOSTA_RECUSADA = "Não anotei: {motivo}."
+RESPOSTA_FALHOU = "Tentei anotar, mas a gravação falhou; nada foi guardado."
+RESPOSTA_INDETERMINADA = "Tentei anotar, mas não consegui confirmar se ficou gravado."
+RESPOSTA_DESLIGADA = "Não anotei: a memória está desligada nesta configuração."
 MOTIVOS_DE_RECUSA = {
     "pergunta": "era uma pergunta, não um pedido", "negacao": "o pedido estava negado",
     "hipotese": "era hipotético", "condicao_posposta": "dependia de uma condição",
@@ -119,29 +117,48 @@ class Athena:
             self._arm = Armazem(self.cfg.pasta_dados / "memoria", self.registro)
         return self._arm
 
-    def _capturar(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado | None]:
+    def _capturar(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:
         decisao = privacidade.decidir_captura(texto, ctx)
         if not decisao.pedido:
-            return "", None
+            return None
         if not self.cfg.memoria_captura:  # memória desligada: nenhuma escrita, nem abertura do banco
-            return AVISO_MEMORIA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada")
+            return RESPOSTA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada")
         if not decisao.permitido:
             motivo = MOTIVOS_DE_RECUSA.get(decisao.motivo, "o pedido não era um fato simples e inequívoco")
-            return AVISO_MEMORIA_RECUSADA.format(motivo=motivo), Resultado("memoria", Desfecho.RECUSADO, {},
-                                                                            decisao.motivo)
-        try:
-            with self._trava_memoria:  # servidor web: uma operação por vez na conexão compartilhada
+            return RESPOSTA_RECUSADA.format(motivo=motivo), Resultado("memoria", Desfecho.RECUSADO, {}, decisao.motivo)
+        with self._trava_memoria:  # servidor web: uma operação por vez na conexão compartilhada
+            try:
                 arm = self._armazem()
-                arm.registro = self.registro  # o que a sessão já reconhece como protegido vale na gravação
+            except Exception:  # noqa: BLE001 — armazém não abriu (chave divergente, disco...): nada gravado
+                return RESPOSTA_FALHOU, Resultado("memoria", Desfecho.FALHOU, {}, "armazem_indisponivel")
+            arm.registro = self.registro  # o que a sessão já reconhece como protegido vale na gravação
+            try:
                 r = arm.gravar_fato(decisao.fato, origem=texto, turno=ctx.id, canal=self.cfg.canal_memoria)
-        except Exception:  # noqa: BLE001 — armazém não abriu (chave divergente, disco...): nada gravado
-            r = Resultado("memoria", Desfecho.FALHOU, {}, "armazem_indisponivel")
+            except Exception:  # noqa: BLE001 — erro depois de começar: pode ter havido COMMIT; conferir
+                gravado = arm.possui_fato(decisao.fato)
+                if gravado is True:
+                    r = Resultado("memoria", Desfecho.CONFIRMADO, {}, "verificado_apos_erro",
+                                  evidencias=frozenset({"gravacao"}))
+                elif gravado is False:
+                    r = Resultado("memoria", Desfecho.FALHOU, {}, "erro_sem_gravacao")
+                else:
+                    return RESPOSTA_INDETERMINADA, Resultado("memoria", Desfecho.PENDENTE, {}, "indeterminado")
         if r.confirmado:
-            return (AVISO_MEMORIA_JA if r.dados.get("ja_existia") else AVISO_MEMORIA_GRAVADA), r
+            return (RESPOSTA_JA_EXISTIA if r.dados.get("ja_existia") else RESPOSTA_GRAVADA), r
         if r.desfecho == Desfecho.RECUSADO:
-            motivo = MOTIVOS_DE_RECUSA.get(r.motivo, "o armazém recusou")
-            return AVISO_MEMORIA_RECUSADA.format(motivo=motivo), r
-        return AVISO_MEMORIA_FALHOU, r
+            return RESPOSTA_RECUSADA.format(motivo=MOTIVOS_DE_RECUSA.get(r.motivo, "o armazém recusou")), r
+        return RESPOSTA_FALHOU, r
+
+    def _responder_captura(self, texto: str, resposta: str, r: Resultado, sinais, agora) -> Iterator[Evento]:
+        """O turno de captura não chama o modelo: desfecho, resposta fixa, histórico e (se ligado) diário
+        sem o valor do fato."""
+        yield Evento("desfecho", r.evento())
+        yield Evento("texto", resposta)
+        self.memoria.adicionar_turno([{"role": "user", "content": texto}, {"role": "assistant", "content": resposta}])
+        self.motor.salvar()
+        if self.diario is not None:
+            self.diario.registrar(usuario="[pedido de anotação]", athena=resposta, sinais=sorted(sinais), avisos=[],
+                                  estado=self.motor.resumo(agora), metricas={}, modelo="nucleo")
 
     def capacidades(self) -> tuple[fer.Capacidade, ...]:
         """Self-Awareness mínima: o que existe e está ligado agora (não é permissão)."""
@@ -201,6 +218,11 @@ class Athena:
     def _turno(self, texto: str, ctx: privacidade.ContextoTurno) -> Iterator[Evento]:
         agora = datetime.now()
         sinais = self.motor.perceber(texto, agora)
+        # F03.1: pedido de anotar é decidido e respondido antes de qualquer geração (não passa pelo modelo).
+        captura = self._capturar(texto, ctx)
+        if captura is not None:
+            yield from self._responder_captura(texto, *captura, sinais, agora)
+            return
         avisos = analisar_repeticao(
             self.memoria.ultimas_respostas(4),
             self.memoria.ultimas_perguntas(4) + [texto],
@@ -215,14 +237,6 @@ class Athena:
         resultados: list[Resultado] = []
         retidas: list[str] = []
         ja_buscado: dict = {}
-        # F03.1: captura explícita ANTES de qualquer geração. O desfecho real (Resultado do armazém) vai
-        # para o Outcome Verifier ("anotei" exige gravação) e um aviso verdadeiro vai para o [contexto].
-        aviso_memoria, r_memoria = self._capturar(texto, ctx)
-        if r_memoria is not None:
-            resultados.append(r_memoria)
-            yield Evento("desfecho", r_memoria.evento())
-        if aviso_memoria:
-            avisos.append(aviso_memoria)
         ancora = self._ancora_de_busca()
         # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
         seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)

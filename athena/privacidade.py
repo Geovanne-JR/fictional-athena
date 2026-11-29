@@ -768,14 +768,24 @@ def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | Contex
 
 
 # ─────────────────────────────────────────────────────────────
-#  5. Captura explícita (F03.1)
+#  5. Captura explícita (F03.1, r2 depois da revisão independente)
 # ─────────────────────────────────────────────────────────────
-MAX_FATO = 100   # fato comum é curto; o resto é recusado (e a chave derivada não colide por corte)
+MAX_FATO = 100   # fato comum é curto; o resto é recusado
 _IMPEDE_ESCRITA = frozenset({
     lexico.TipoEvidencia.HIPOTESE, lexico.TipoEvidencia.CONDICAO_FUTURA, lexico.TipoEvidencia.TEMPO_FUTURO,
     lexico.TipoEvidencia.RETRATACAO, lexico.TipoEvidencia.CITACAO, lexico.TipoEvidencia.PROIBICAO})
-_ABERTURA_DO_FATO = re.compile(r"^\s*(?:que\s+|:\s*)", re.I)
-_DOIS_FATOS = re.compile(r"\s(?:e|mas|tambem|além disso|alem disso)\s+que\s|;|\s+e\s+tamb[eé]m\s", re.I)
+# Antes do verbo, na MENSAGEM INTEIRA, só vocativo/cortesia/moldura de pedido ("Athena, pode anotar...").
+_PREFIXO_DE_CAPTURA = frozenset({"athena", "ei", "oi", "ola", "por", "favor", "pode", "poderia", "consegue",
+                                 "voce", "vc", "me", "faz", "ai", "agora", "entao", "so", "rapidinho", "ja"})
+_ABERTURA_DO_FATO = frozenset({"que", "ai"})
+# No complemento: subordinação, condição ou contraste fazem dele mais que UMA proposição simples.
+_CONECTIVOS = frozenset({"que", "se", "quando", "contanto", "desde", "caso", "porque", "pois", "mas", "porem",
+                         "embora", "enquanto", "senao", "apesar", "conforme", "salvo", "exceto", "ou"})
+_LOCATIVOS = frozenset({"em", "na", "no", "nas", "nos", "num", "numa"})  # "estudo na Escola X": lugar dele
+# "... e <isto>": começo de OUTRA proposição (verbo em 1ª pessoa ou possessivo), não um item da mesma lista.
+_INICIO_DE_PROPOSICAO = frozenset({"estou", "to", "estudo", "aprendo", "leio", "gosto", "prefiro", "meu", "minha",
+                                   "trabalho", "uso", "faco", "moro", "tenho", "sou", "vou", "fui", "quero",
+                                   "comprei", "fiz", "comecei", "terminei", "eu"})
 
 
 @dataclass(frozen=True)
@@ -786,17 +796,22 @@ class DecisaoCaptura:
     motivo: str = ""                              # rótulo estável, nunca o valor
 
 
+def _palavras_de(tokens) -> list[str]:
+    return [p for t in tokens for p in t.forma.split() if any(c.isalnum() for c in p)]
+
+
 def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
-    """Política central da captura explícita (F03.1). Só grava o que a PRÓPRIA mensagem pede, agora,
-    sem impedimento, com um único fato comum: moldura da lista positiva (estudo, projeto, preferência),
-    nenhum tema sensível e nenhum achado do Privacy Core. Na escrita, qualquer hipótese, condição,
-    retratação, citação ou proibição na mensagem inteira (não só na cláusula do pedido) fecha.
-    Qualquer falha fecha. Não lê nem grava nada: quem grava é o armazém, com a mesma classificação (I7)."""
+    """Política central da captura explícita (F03.1). Gramática da MENSAGEM INTEIRA:
+    [vocativo/cortesia] VERBO-DE-ANOTAR [que|:] MOLDURA COMPLEMENTO [.!]
+    — nada antes além de vocativo/cortesia, nada depois do fato; MOLDURA da lista positiva (estudo,
+    leitura, projeto, preferência); COMPLEMENTO sem conectivo, sem segundo fato, sem lugar, sem
+    negação; nenhuma hipótese/condição/retratação/citação/proibição na mensagem; nenhum tema sensível;
+    nenhum achado do Privacy Core. Qualquer falha fecha. Não grava nada (quem grava é o armazém, I7)."""
     if not isinstance(texto, str):
         return DecisaoCaptura(False, motivo="sem_pedido")
     try:
         analise = lexico.analisar(texto)
-        if not analise.disponivel:
+        if not analise.disponivel or not analise.recursos.listas.get("pedido_anotacao"):
             return DecisaoCaptura(False, motivo="lexico_indisponivel")  # sem vocabulário, não há pedido detectável
         intencoes = roteador.intencoes_candidatas(analise)
         anotar = [i for i in intencoes if i.tipo == roteador.TipoIntencao.ANOTAR]
@@ -815,26 +830,45 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
             return DecisaoCaptura(True, motivo="pergunta")
         if any(e.tipo in _IMPEDE_ESCRITA for e in analise.evidencias):
             return DecisaoCaptura(True, motivo="mensagem_condicional")
-        fato = _ABERTURA_DO_FATO.sub("", it.escopo).strip().rstrip(".!").strip()
-        if not fato:
+        verbo = analise.de(lexico.TipoEvidencia.PEDIDO_ANOTACAO)[0]
+        if any(p not in _PREFIXO_DE_CAPTURA for p in _palavras_de(analise.tokens[:verbo.inicio])):
+            return DecisaoCaptura(True, motivo="preambulo")            # "Exemplo de comando, anota que..."
+        depois = analise.tokens[verbo.fim:]
+        resto = texto[analise.tokens[verbo.fim - 1].fim:]
+        fim_frase = re.search(r"[.!;\n]", resto)
+        if fim_frase and any(c.isalnum() for c in resto[fim_frase.end():]):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")       # outra frase depois do fato
+        palavras = _palavras_de(depois)
+        while palavras and palavras[0] in _ABERTURA_DO_FATO:
+            palavras = palavras[1:]
+        inicio_fato = next((t.inicio for t in depois if t.forma.split() and t.forma.split()[0] == palavras[0]), None) \
+            if palavras else None
+        if inicio_fato is None:
             return DecisaoCaptura(True, motivo="fato_vazio")
+        fato = texto[inicio_fato:analise.tokens[-1].fim].strip().rstrip(".!").strip()
         if len(fato) > MAX_FATO:
             return DecisaoCaptura(True, motivo="fato_longo")
-        if _DOIS_FATOS.search(f" {fato} "):
-            return DecisaoCaptura(True, motivo="fatos_multiplos")
-        resto = texto[texto.find(it.escopo) + len(it.escopo):] if it.escopo in texto else ""
-        if any(c.isalnum() for c in resto):
-            return DecisaoCaptura(True, motivo="fatos_multiplos")   # outra frase depois do fato
-        af = lexico.analisar(fato)
-        if not af.disponivel or not af.tokens:
-            return DecisaoCaptura(True, motivo="classificacao_falhou")
-        if af.de(lexico.TipoEvidencia.NEGACAO):
-            return DecisaoCaptura(True, motivo="negacao_no_fato")
-        formas = [p for t in af.tokens for p in t.forma.split() if any(c.isalnum() for c in p)]
-        listas = af.recursos.listas
-        if not any(tuple(formas[:len(m)]) == m for m in listas["fatos_comuns"]):
+        listas = analise.recursos.listas
+        moldura = next((m for m in sorted(listas["fatos_comuns"], key=len, reverse=True)
+                        if tuple(palavras[:len(m)]) == m), None)
+        if moldura is None:
             return DecisaoCaptura(True, motivo="fato_nao_admitido")
-        if any(tuple(formas[i:i + len(t)]) == t for t in listas["temas_sensiveis"] for i in range(len(formas))):
+        complemento = palavras[len(moldura):]
+        if not complemento:
+            return DecisaoCaptura(True, motivo="fato_vazio")
+        if any(p in _CONECTIVOS for p in complemento):
+            return DecisaoCaptura(True, motivo="fato_composto")
+        if any(tuple(palavras[k:k + len(m)]) == m for m in listas["fatos_comuns"] for k in range(1, len(palavras))
+               if k >= len(moldura)):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")       # "... e trabalho com Java"
+        if any(complemento[k] == "e" and complemento[k + 1] in _INICIO_DE_PROPOSICAO
+               for k in range(len(complemento) - 1)):
+            return DecisaoCaptura(True, motivo="fatos_multiplos")       # "... e trabalho com Java"
+        if complemento[0] in _LOCATIVOS:
+            return DecisaoCaptura(True, motivo="fato_com_local")
+        if any(tuple(palavras[k:k + 1]) in set(listas["negacoes"]) for k in range(len(palavras))):
+            return DecisaoCaptura(True, motivo="negacao_no_fato")
+        if any(tuple(palavras[k:k + len(t)]) == t for t in listas["temas_sensiveis"] for k in range(len(palavras))):
             return DecisaoCaptura(True, motivo="tema_sensivel")
         if reconhecer(fato, ctx.registro.aprender(texto)):
             return DecisaoCaptura(True, motivo="dado_protegido")
