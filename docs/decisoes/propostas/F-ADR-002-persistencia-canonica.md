@@ -110,3 +110,13 @@ Bob, invariantes I1–I8: **verificado no escopo**, sem bloqueador; F01.2: **CON
 - **Uso restrito a dados sintéticos**, isolado do núcleo, até decisão separada sobre a F03.
 
 O arquivo continua em `propostas/` por rastreabilidade: o pacote auditado e outros documentos citam este caminho. A numeração definitiva como ADR fica para decisão do Gegê.
+
+## F01.2 r5 — corrida na troca para WAL (29/11/2026, PROPOSTA, não auditada)
+
+**Problema.** `test_primeira_inicializacao_concorrente_tem_uma_chave_so` falhava de forma intermitente (7/150 rodadas de 6 processos no Windows 11; igual na fundação e no laboratório). Causa reproduzida: `_conectar` executa `PRAGMA journal_mode=WAL` ANTES do `BEGIN IMMEDIATE` que serializa a inicialização. Na primeira criação do banco, processos que trocam o modo ao mesmo tempo disputam a escalada de trava; para evitar deadlock, o SQLite devolve `SQLITE_BUSY` ("database is locked") na hora, sem chamar o busy handler, e o `busy_timeout` não ajuda. Não é timeout curto.
+
+**Correção (`_ativar_wal`).** (1) Banco já em WAL (o modo é persistente no arquivo) não tenta trocar: não há disputa depois da primeira criação. (2) Na troca, só esse BUSY é repetido, em pausas de 20 ms, dentro do MESMO orçamento de espera da seção crítica (`ESPERA_TRAVA_MS`, 10 s) — nenhum tempo novo; outro erro sobe na hora; orçamento esgotado sobe. (3) Se o modo resultante não for WAL, o armazém não abre (`ErroArmazem`): I5/I6 dependem dele, e antes isso passava em silêncio.
+
+**Testes** (`tests/test_persistencia_r5.py`): BUSY injetado repetido e aberto; banco em WAL sem disputa; outro erro sobe; orçamento esgotado não abre nem cria chave; modo diferente de WAL fecha; 8 threads e 5 × 6 processos inicializando juntos com uma chave só. Contra o código anterior, 4 falham (inclusive o de threads). Estresse: 150 rodadas de 6 processos, 0 falhas (antes 7).
+
+**Fronteira:** muda só a abertura do armazém; I1–I8 e o formato do banco ficam iguais. Pendente: revisão independente e auditoria antes de valer como F01.2 consolidada.

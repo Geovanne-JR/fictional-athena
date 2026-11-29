@@ -106,6 +106,33 @@ def _substituir_duravel(tmp: Path, destino: Path) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+PAUSA_WAL_S = 0.02
+
+
+def _ativar_wal(db: sqlite3.Connection) -> None:
+    """Liga o WAL (persistente no arquivo). F01.2 r5: na PRIMEIRA criação do banco, processos que
+    abrem juntos disputam a escalada de trava para trocar o modo de diário; para evitar deadlock, o
+    SQLite devolve SQLITE_BUSY ("database is locked") NA HORA, sem chamar o busy handler, e o
+    `busy_timeout` não ajuda (falha intermitente de `test_primeira_inicializacao_concorrente`, ~5%
+    no Windows). Só esse BUSY é repetido, dentro do MESMO orçamento de espera da seção crítica
+    (`ESPERA_TRAVA_MS`); outro erro sobe na hora e o orçamento esgotado também. Banco já em WAL não
+    disputa nada. Se o modo resultante não for WAL, o armazém não abre (as garantias I5/I6 dependem dele)."""
+    if str(_um(db.execute("PRAGMA journal_mode"))[0]).lower() == "wal":
+        return
+    prazo = time.monotonic() + ESPERA_TRAVA_MS / 1000
+    while True:
+        try:
+            modo = str(_um(db.execute("PRAGMA journal_mode=WAL"))[0]).lower()
+            break
+        except sqlite3.OperationalError as exc:
+            ocupado = "locked" in str(exc).lower() or "busy" in str(exc).lower()
+            if not ocupado or time.monotonic() >= prazo:
+                raise
+            time.sleep(PAUSA_WAL_S)
+    if modo != "wal":
+        raise ErroArmazem(f"modo de diário WAL indisponível ({modo})")
+
+
 def _impressao(chave: bytes) -> str:
     return hmac.new(chave, _IMPRESSAO, hashlib.sha256).hexdigest()  # não revela a chave
 
@@ -133,7 +160,7 @@ class Armazem:
         db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")
         db.execute("PRAGMA foreign_keys=ON")
         if not somente_leitura:
-            db.execute("PRAGMA journal_mode=WAL")
+            _ativar_wal(db)
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA secure_delete=ON")
         return db
