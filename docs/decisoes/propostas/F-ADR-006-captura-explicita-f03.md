@@ -1,4 +1,4 @@
-# F-ADR-006 (PROPOSTA) — F03.1: captura explícita no armazém canônico
+# F-ADR-006 (PROPOSTA) — F03.1 captura explícita e F03.2 recuperação mínima no armazém canônico
 
 **Estado:** proposta, não ratificada, não auditada. Branch `fenix/f03-memoria` sobre a fundação homologada `73613e0` (+ F01.2 r5). Memória **desligada por padrão** (`[memoria] captura`, só `true` explícito liga); só dados sintéticos. Depende de F-ADR-002 (armazém, I1–I8), F-ADR-003 (contexto de turno, resultado tipado) e F-ADR-004 (Lexicon).
 
@@ -15,17 +15,34 @@ Opção 1 (recomendação do Codex, aceita):
 - `lexico`: listas `pedido_anotacao`, `fatos_comuns` (**lista positiva** de molduras: estudo, leitura, projeto, preferência) e `temas_sensiveis` (saúde, religião, sexualidade, política, dinheiro, senha, biometria…), e categoria `escrita` nas alegações de execução (só no recurso, não no piso, como no H1 do laboratório).
 - `roteador`: intenção `ANOTAR`, com a mesma gramática de pedido atual dos outros pedidos.
 - `privacidade.decidir_captura`: política central. Pedido único, atual e inequívoco. Mensagem sem pergunta, hipótese, condição, retratação, citação ou proibição (na mensagem inteira). Um só fato, curto (≤ 100), sem negação, começando por moldura admitida, sem tema sensível e sem achado do Privacy Core. Qualquer erro fecha.
-- `persistencia.Armazem.gravar_fato`: chave opaca `f1-` + HMAC (domínio `chave-fato-v1`) do valor normalizado `n1`, pelo MESMO `gravar` (I1, I7, I8, tombstone). Chave ocupada ⇒ mesmo valor ⇒ `CONFIRMADO` com `ja_existia`.
-- `nucleo._capturar`: antes da geração; armazém aberto sob demanda e reutilizado na sessão, com trava (servidor web); `Resultado` real vai para o Outcome Verifier ("anotei" exige `gravacao`); aviso verdadeiro no `[contexto]`; evento só com metadados; `dormir()` fecha o armazém.
+- `persistencia.Armazem.gravar_fato`: chave opaca `f1-` + HMAC (domínio `chave-fato-v1`) do valor normalizado `n1`, pelo MESMO `gravar` (I1, I7, I8, tombstone); espaço `f1-` reservado; chave ocupada ⇒ equivalência conferida sob a trava ⇒ `CONFIRMADO` com `ja_existia` (evidência `memoria_existente`, não `gravacao`).
+- `nucleo._capturar`: antes da geração; armazém aberto sob demanda e reutilizado na sessão, com trava (servidor web); o turno de captura é respondido pelo NÚCLEO a partir do `Resultado` (sem o modelo); fora dele, "anotei" sem gravação é retido pelo Outcome Verifier; evento só com metadados; histórico e diário com marcador; `dormir()` fecha o armazém.
 
-**Divergência registrada:** o Codex sugeriu que a confirmação da captura saísse por texto fixo do núcleo, sem passar pelo modelo. Foi mantida a resposta do modelo, com aviso verdadeiro e retenção de "anotei" sem gravação, para não apagar a personalidade nesse turno. Reavaliar se a avaliação ao vivo mostrar paráfrases enganosas que o verificador não pega (limite conhecido: a evidência lexical comprova que houve gravação, não QUAL fato a paráfrase diz ter gravado).
+**Revisões independentes (Codex, somente leitura, material embutido) — três rodadas na F03.1:**
+| Rodada | Veredito | O que mudou |
+|---|---|---|
+| r1 | REJEITAR | gramática da mensagem inteira (preâmbulo, outra frase, conectivos), molduras mais estreitas, espaço de chaves `f1-` reservado, equivalência sob a trava, duplicata sem evidência de gravação, **resposta da captura gerada pelo núcleo a partir do `Resultado`** (o modelo não é chamado nesse turno), estado indeterminado, diário sem valor, "anotar" fora dos alvos de proibição global, listas da memória opcionais no léxico |
+| r2 | REJEITAR | complemento como sintagma curto (sem vírgula, sem lugar em qualquer posição), **autoria por turno de origem** na conferência pós-erro, marcador no histórico, pedido misto não toma o turno |
+| r3 | REJEITAR (autoria resolvida) | complemento sem coordenação ("e/ou/nem"), outro pedido conferido antes de qualquer impedimento (busca executada no turno misto) |
+| — | rejeitado com registro | separar a mensagem mista e esconder do modelo local o trecho de anotação: nesse turno nada é gravado e a mensagem é conversa comum do usuário com o modelo local (mesma regra de qualquer mensagem) |
+
+Falsos positivos conservadores aceitos: "estruturas de dados e algoritmos" (coordenação: anotar separado), "pizza sem cebola" (negação), "genética" (tema sensível).
+
+## F03.2 — recuperação mínima (mesma branch, desligada: `[memoria] recuperacao`)
+- `Armazem.entregar_relevantes(selecionar, consumidor)`: seleção **e** entrega na mesma seção crítica (`BEGIN IMMEDIATE`, I5). Esquecimento confirmado antes: o fato nem é candidato; depois: espera a entrega em andamento (a cópia já entregue não é revogada). Mais candidatos que o limite (500): abstenção.
+- `privacidade.selecionar_relevantes`: até 2 fatos, por termo **específico** em comum (molduras e palavras vazias não contam), ou pela moldura numa pergunta de recordação; empate no corte ou erro → abstenção. `recusa_memoria` ("não consulte a memória"…) vence antes de qualquer leitura (R26).
+- Núcleo: contexto fechado não lê; o consumidor (local, sob a trava) descarta o que a sessão passou a reconhecer como protegido (R19) e respeita 600 caracteres (D5); os fatos vão só ao `[contexto]` deste turno, entre « », como dados DELE (não da persona, não instruções); nunca ao histórico; nenhuma transação aberta durante a geração.
+- Limites: a resposta do modelo que repetir um fato fica no histórico da sessão (RAM) mesmo se o fato for esquecido depois (R27 parcial: ver Pendências); ainda não há comando de esquecer/corrigir pela conversa (F03.3); injeção por memória (R32) é contida por formato e aviso, sem prova comportamental ao vivo.
 
 ## Limites
 - A lista positiva é conservadora: fatos comuns fora dela são recusados ("por enquanto só guardo fatos simples...").
 - `temas_sensiveis` é uma lista de categorias, não um classificador; a lista positiva é a primeira barreira.
 - Variantes não normalizadas continuam fatos distintos (I3).
 - O valor do fato fica em claro no banco, como em todo fato da F01.2; a origem fica só como HMAC.
-- Sem recuperação pelo modelo nesta fatia (F03.2).
+
+## Pendências
+- R27/R30 completos: proteger histórico e respostas antigas depois de um esquecimento confirmado (junto com o esquecimento pela conversa).
+- Avaliação ao vivo com o Gemma (dados sintéticos): frases de anotação reais, abstenção, uso do fato no contexto.
 
 ## Para ratificar
 Revisão independente (Codex) e auditoria (AGENTS.md: toca dados persistentes) antes de qualquer uso com dados reais; decisão do Gegê.

@@ -425,6 +425,43 @@ class Armazem:
         return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": bool(linha)},
                          evidencias=frozenset({"leitura_memoria"}))
 
+    def entregar_relevantes(self, selecionar: Callable[[list[tuple[int, str]]], list[int]],
+                            consumidor: Callable[[list[dict]], None], *, maximo_candidatos: int = 500) -> Resultado:
+        """F03.2: seleção E entrega na MESMA seção crítica (`BEGIN IMMEDIATE`, I5). `selecionar` recebe
+        (id, valor) dos fatos ativos e devolve os ids escolhidos (função pura e rápida: pontuação
+        lexical); `consumidor` recebe só os escolhidos, com a data da anotação, e monta o que vai ao
+        modelo — entrega local e breve. Esquecimento confirmado antes: o fato nem é candidato. Depois:
+        espera esta entrega terminar (a cópia já entregue não é revogada). Mais candidatos que o limite
+        = busca incompleta: abstém (nada entregue). Nenhum valor no retorno nem nos eventos."""
+        if not self.aberto:
+            return self._indisponivel()
+        db = self.db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                linhas = db.execute("SELECT f.id, f.valor, f.criado FROM fatos f ORDER BY f.id LIMIT ?",
+                                    (maximo_candidatos + 1,)).fetchall()
+                self._queda("relevantes:dentro")
+                entregues, motivo = [], ""
+                if len(linhas) > maximo_candidatos:
+                    motivo = "candidatos_demais"
+                else:
+                    escolhidos = set(selecionar([(i, v) for i, v, _ in linhas]))
+                    entregues = [{"valor": v, "anotado_em": c} for i, v, c in linhas if i in escolhidos]
+                    if entregues:
+                        consumidor(entregues)
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        except Exception:  # noqa: BLE001 — seleção ou consumidor falhou: não há entrega confirmada
+            return Resultado(NOME, Desfecho.FALHOU, {"erro": "seleção ou consumidor falhou"}, "consumidor")
+        return Resultado(NOME, Desfecho.CONFIRMADO, {"entregues": len(entregues)}, motivo,
+                         evidencias=frozenset({"leitura_memoria"}))
+
     # ── I3: esquecimento por referência ──
     def esquecer(self, chave: str) -> Resultado:
         """Tombstone + remoção de TODOS os fatos de mesmo HMAC de valor (equivalentes e duplicatas

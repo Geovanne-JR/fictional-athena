@@ -29,6 +29,7 @@ class Config:
     diario_v1: bool = False
     # F03.1 (experimental): captura explícita no armazém canônico. Desligada por padrão; só dados sintéticos.
     memoria_captura: bool = False
+    memoria_recuperacao: bool = False   # F03.2 (experimental): até 2 fatos anotados no [contexto]
     canal_memoria: str = "terminal"  # P-5: diário legado desligado até a persistência segura (F01.2)
 
     @property
@@ -95,4 +96,5 @@ def carregar(caminho: Path | None = None) -> Config:
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
         diario_v1=d["memoria"].get("diario_v1", False) is True,
         memoria_captura=d["memoria"].get("captura", False) is True,  # só true explícito liga
+        memoria_recuperacao=d["memoria"].get("recuperacao", False) is True,
     )

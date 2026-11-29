@@ -431,3 +431,12 @@ def test_pedido_misto_executa_a_busca_de_verdade(tmp_path, monkeypatch):
     eventos = list(a.responder("não anota que estudo grafos. Pesquisa grafos"))
     assert saidas == ["grafos"] and not fatos(tmp_path)
     assert "Achei sobre grafos." in "".join(e.dado for e in eventos if e.tipo == "texto")
+
+
+def test_lexico_quebrado_nao_transforma_todo_turno_em_recusa_de_anotacao(tmp_path, monkeypatch):
+    a = athena(tmp_path, resposta="Oi!")
+    monkeypatch.setattr(pv.lexico, "analisar", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    texto, desfechos, contexto, _ = falar(a, "oi, tudo bem?")
+    assert contexto is not None and not [d for d in desfechos if d["nome"] == "memoria"]   # turno normal, modelo chamado
+    assert texto in ("Oi!", "[Não consegui conferir esta parte da resposta com segurança, então ela não foi exibida.]")
+    assert not (tmp_path / "memoria").exists()

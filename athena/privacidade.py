@@ -807,14 +807,17 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
     nenhum achado do Privacy Core. Qualquer falha fecha. Não grava nada (quem grava é o armazém, I7)."""
     if not isinstance(texto, str):
         return DecisaoCaptura(False, motivo="sem_pedido")
-    try:
+    try:  # sem conseguir nem DETECTAR o pedido: não há captura (nada é gravado) e o turno segue normal
         analise = lexico.analisar(texto)
         if not analise.disponivel or not analise.recursos.listas.get("pedido_anotacao"):
-            return DecisaoCaptura(False, motivo="lexico_indisponivel")  # sem vocabulário, não há pedido detectável
+            return DecisaoCaptura(False, motivo="lexico_indisponivel")
         intencoes = roteador.intencoes_candidatas(analise)
         anotar = [i for i in intencoes if i.tipo == roteador.TipoIntencao.ANOTAR]
-        if not anotar:
-            return DecisaoCaptura(False, motivo="sem_pedido")
+    except Exception:  # noqa: BLE001
+        return DecisaoCaptura(False, motivo="classificacao_falhou")
+    if not anotar:
+        return DecisaoCaptura(False, motivo="sem_pedido")
+    try:
         if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
             return DecisaoCaptura(True, motivo="sem_contexto")
         if len(intencoes) > len(anotar):
@@ -885,3 +888,67 @@ def decidir_captura(texto: object, ctx: object) -> DecisaoCaptura:
         return DecisaoCaptura(True, True, fato, "ok")
     except Exception:  # noqa: BLE001 — classificação quebrada nunca grava
         return DecisaoCaptura(True, motivo="classificacao_falhou")
+
+
+# ─────────────────────────────────────────────────────────────
+#  6. Recuperação mínima (F03.2)
+# ─────────────────────────────────────────────────────────────
+MAX_FATOS_RECUPERADOS = 2
+MAX_CARACTERES_RECUPERADOS = 600   # ~150 tokens estimados: cabe folgado no teto D5 de 200
+_PALAVRA_SIMPLES = re.compile(r"[a-z0-9]+")
+_VAZIAS = frozenset("""que qual quais quem como quando onde porque por pra para com sem uma umas uns dos das
+    del sobre isso esse essa este esta aquilo voce eu meu minha meus minhas seu sua tem tenho tava esta estou
+    to ta mesmo agora hoje ainda tambem muito pouco coisa coisas lembra lembrar lembro sabe saber disse falei
+    athena pode posso quer quero vamos bora fala falar diz dizer acha explica explicar mais menos bem ser""".split())
+
+
+def recusa_memoria(texto: object) -> bool:
+    """R26: pedido explícito de NÃO consultar a memória neste turno vence qualquer recuperação.
+    Vocabulário indisponível ou ilegível também não consulta (fecha)."""
+    if not isinstance(texto, str):
+        return True
+    try:
+        rec = lexico.carregar_recursos()
+        if not rec.disponivel:
+            return True
+        palavras = _PALAVRA_SIMPLES.findall(lexico.dobrar(texto))
+        return any(tuple(palavras[k:k + len(r)]) == r for r in rec.listas.get("recusas_de_memoria", ())
+                   for k in range(len(palavras)))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _raiz(palavra: str) -> str:
+    return palavra[:5]  # raiz grosseira: "estruturas"/"estrutura", "estudando"/"estudo"
+
+
+def selecionar_relevantes(consulta: str, candidatos: list[tuple[int, str]]) -> list[int]:
+    """Escolha CONSERVADORA de até 2 fatos (R25). Vale termo ESPECÍFICO em comum (não as molduras nem
+    palavras vazias): "xadrez" casa com "gosto de xadrez", não com "estou estudando cerâmica". Pergunta
+    de recordação ("o que eu tô estudando?") casa pela moldura. Sinal fraco, empate no corte ou erro:
+    abstém (lista vazia). Função pura; roda dentro da seção crítica do armazém."""
+    try:
+        rec = lexico.carregar_recursos()
+        if not rec.disponivel or not rec.listas.get("fatos_comuns"):
+            return []
+        molduras = sorted(rec.listas["fatos_comuns"], key=len, reverse=True)
+        genericas = {_raiz(p) for m in molduras for p in m} | {_raiz(p) for p in _VAZIAS}
+        termos_consulta = {_raiz(p) for p in _PALAVRA_SIMPLES.findall(lexico.dobrar(consulta)) if len(p) >= 3}
+        recordacao = "?" in consulta or "lembr" in lexico.dobrar(consulta)
+        pontos: list[tuple[int, int]] = []
+        for ident, valor in candidatos:
+            palavras = _PALAVRA_SIMPLES.findall(lexico.dobrar(valor))
+            moldura = next((m for m in molduras if tuple(palavras[:len(m)]) == m), None)
+            conteudo = {_raiz(p) for p in palavras[len(moldura) if moldura else 0:] if len(p) >= 3} - genericas
+            ponto = 2 * len(conteudo & (termos_consulta - genericas))
+            if moldura and recordacao and _raiz(max(reversed(moldura), key=len)) in termos_consulta:
+                ponto += 1
+            if ponto > 0:
+                pontos.append((ponto, ident))
+        pontos.sort(reverse=True)
+        if len(pontos) > MAX_FATOS_RECUPERADOS and pontos[MAX_FATOS_RECUPERADOS - 1][0] == pontos[MAX_FATOS_RECUPERADOS][0]:
+            corte = pontos[MAX_FATOS_RECUPERADOS][0]   # empate no corte: só o que está ACIMA do empate
+            pontos = [x for x in pontos if x[0] > corte]
+        return [ident for _, ident in pontos[:MAX_FATOS_RECUPERADOS]]
+    except Exception:  # noqa: BLE001
+        return []
