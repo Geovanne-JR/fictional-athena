@@ -26,13 +26,17 @@ Opção 1 (recomendação do Codex, aceita):
 | r3 | REJEITAR (autoria resolvida) | complemento sem coordenação ("e/ou/nem"), outro pedido conferido antes de qualquer impedimento (busca executada no turno misto) |
 | — | rejeitado com registro | separar a mensagem mista e esconder do modelo local o trecho de anotação: nesse turno nada é gravado e a mensagem é conversa comum do usuário com o modelo local (mesma regra de qualquer mensagem) |
 
+| r4 | **APROVAR** (revisão final) | coordenação e pedido misto resolvidos; o revisor concordou com a rejeição registrada acima |
+
 Falsos positivos conservadores aceitos: "estruturas de dados e algoritmos" (coordenação: anotar separado), "pizza sem cebola" (negação), "genética" (tema sensível).
 
-## F03.2 — recuperação mínima (mesma branch, desligada: `[memoria] recuperacao`)
+## F03.2 — recuperação mínima: TESTE ISOLADO (bloqueada; a config não a liga)
 - `Armazem.entregar_relevantes(selecionar, consumidor)`: seleção **e** entrega na mesma seção crítica (`BEGIN IMMEDIATE`, I5). Esquecimento confirmado antes: o fato nem é candidato; depois: espera a entrega em andamento (a cópia já entregue não é revogada). Mais candidatos que o limite (500): abstenção.
 - `privacidade.selecionar_relevantes`: até 2 fatos, por termo **específico** em comum (molduras e palavras vazias não contam), ou pela moldura numa pergunta de recordação; empate no corte ou erro → abstenção. `recusa_memoria` ("não consulte a memória"…) vence antes de qualquer leitura (R26).
 - Núcleo: contexto fechado não lê; o consumidor (local, sob a trava) descarta o que a sessão passou a reconhecer como protegido (R19) e respeita 600 caracteres (D5); os fatos vão só ao `[contexto]` deste turno, entre « », como dados DELE (não da persona, não instruções); nunca ao histórico; nenhuma transação aberta durante a geração.
 - Limites: a resposta do modelo que repetir um fato fica no histórico da sessão (RAM) mesmo se o fato for esquecido depois (R27 parcial: ver Pendências); ainda não há comando de esquecer/corrigir pela conversa (F03.3); injeção por memória (R32) é contida por formato e aviso, sem prova comportamental ao vivo.
+
+**Revisão final da F03.2 (Codex): REJEITAR.** Bloqueador R27/I5: entre o fim de `entregar_relevantes` e o envio ao modelo, um esquecimento confirmado por outra conexão não impede que o fato chegue ao modelo naquele turno. Fechar a janela exigiria segurar a trava durante a geração (proibido); revalidar antes do envio só a encurta. **Decisão (regra da missão):** a F03.2 fica como teste isolado — `memoria_recuperacao` não é lido da config (sempre `False`); só os testes a exercitam. Corrigidos: recusa sem vocabulário (R26) não consulta; falha no meio do lote descarta o lote (R19). **Pendentes:** fronteira de admissão no transporte ao modelo coordenada com o esquecimento (R27); termos inteiros/variantes controladas em vez da raiz de 5 letras e moldura só com sinal de recordação sobre o próprio usuário (R25); contagem do bloco final em tokens do modelo (D5); campo de dados delimitado/escapado contra instrução armazenada (R32).
 
 ## Limites
 - A lista positiva é conservadora: fatos comuns fora dela são recusados ("por enquanto só guardo fatos simples...").

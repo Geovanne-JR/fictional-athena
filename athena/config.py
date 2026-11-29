@@ -96,5 +96,6 @@ def carregar(caminho: Path | None = None) -> Config:
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
         diario_v1=d["memoria"].get("diario_v1", False) is True,
         memoria_captura=d["memoria"].get("captura", False) is True,  # só true explícito liga
-        memoria_recuperacao=d["memoria"].get("recuperacao", False) is True,
+        # F03.2 bloqueada (R27/I5, F-ADR-006): a config NÃO liga a recuperação; só os testes a exercitam.
+        memoria_recuperacao=False,
     )

@@ -163,7 +163,10 @@ class Athena:
         return RESPOSTA_FALHOU, r
 
     def _recuperar(self, texto: str, ctx: privacidade.ContextoTurno) -> str:
-        """F03.2: seleção E entrega dentro da seção crítica do armazém (`entregar_relevantes`); nada é lido
+        """F03.2 — TESTE ISOLADO, não habilitável pela config (revisão independente: REJEITAR). Bloqueador
+        R27/I5 em aberto: entre o fim desta entrega e o envio ao modelo, um esquecimento confirmado por
+        outra conexão não impede que o fato chegue ao modelo neste turno; revalidar antes do envio só
+        encurta a janela, e segurar a trava durante a geração é proibido. Seleção E entrega dentro da seção crítica do armazém (`entregar_relevantes`); nada é lido
         fora dela, nenhuma transação fica aberta durante a geração. Recusa explícita vence (R26); contexto
         fechado não lê; fato reconhecido DEPOIS como protegido não é entregue; orçamento pequeno (D5)."""
         if privacidade.recusa_memoria(texto):
@@ -191,8 +194,10 @@ class Athena:
                 arm = self._armazem()
             except Exception:  # noqa: BLE001 — armazém indisponível: segue sem memória
                 return ""
-            arm.entregar_relevantes(lambda candidatos: privacidade.selecionar_relevantes(texto, candidatos),
-                                    consumidor)
+            r = arm.entregar_relevantes(lambda candidatos: privacidade.selecionar_relevantes(texto, candidatos),
+                                        consumidor)
+        if not r.confirmado:
+            return ""  # revisão (R19): falha no meio do lote descarta o lote inteiro
         return AVISO_MEMORIA_RECUPERADA.format(fatos="; ".join(linhas)) if linhas else ""
 
     def _aviso_de_anotacao_mista(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:

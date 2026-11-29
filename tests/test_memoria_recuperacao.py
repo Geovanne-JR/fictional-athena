@@ -211,3 +211,35 @@ def test_consumidor_que_falha_nao_confirma(tmp_path):
     a.gravar_fato("gosto de xadrez", origem="anota x", turno="a1")
     r = a.entregar_relevantes(lambda c: [i for i, _ in c], lambda itens: (_ for _ in ()).throw(RuntimeError("x")))
     assert not r.confirmado and r.motivo == "consumidor" and not a.db.in_transaction
+
+
+# ═════════ revisão final (Codex): F03.2 fica como teste isolado ═════════
+def test_config_nao_liga_a_recuperacao_mesmo_pedindo(tmp_path):
+    toml = tmp_path / "cfg.toml"
+    base = (pe.Path(__file__).resolve().parent.parent / "config" / "athena.toml").read_text(encoding="utf-8")
+    toml.write_text(base.replace("[memoria]", "[memoria]\nrecuperacao = true\ncaptura = true", 1), encoding="utf-8")
+    cfg = carregar(toml)
+    assert cfg.memoria_recuperacao is False and cfg.memoria_captura is True
+
+
+def test_sem_vocabulario_de_recusa_nao_consulta(monkeypatch):
+    from athena import lexico
+    rec = lexico.carregar_recursos()
+    listas = dict(rec.listas, recusas_de_memoria=())
+    monkeypatch.setattr(lexico, "carregar_recursos", lambda: dataclasses.replace(rec, listas=listas))
+    assert pv.recusa_memoria("bora jogar xadrez")
+
+
+def test_falha_no_meio_do_lote_descarta_tudo(tmp_path, monkeypatch):
+    a = athena(tmp_path)
+    anotar(a, "anota que gosto de xadrez", "anota que estou lendo sobre xadrez")
+    assert sorted(f for _, f in a._arm.db.execute("SELECT id, valor FROM fatos").fetchall()) == [
+        "estou lendo sobre xadrez", "gosto de xadrez"]
+    original = pv.reconhecer
+
+    def reconhecer(texto, registro=None):
+        if texto == "estou lendo sobre xadrez":     # o SEGUNDO fato do lote (ordem por id)
+            raise RuntimeError("quebrou no segundo")
+        return original(texto, registro)
+    monkeypatch.setattr(pv, "reconhecer", reconhecer)
+    assert "xadrez»" not in contexto(a, "bora jogar xadrez")

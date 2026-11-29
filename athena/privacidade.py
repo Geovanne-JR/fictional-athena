@@ -909,8 +909,8 @@ def recusa_memoria(texto: object) -> bool:
         return True
     try:
         rec = lexico.carregar_recursos()
-        if not rec.disponivel:
-            return True
+        if not rec.disponivel or not rec.listas.get("recusas_de_memoria"):
+            return True  # revisão: sem o vocabulário da recusa não dá para respeitá-la → não consulta
         palavras = _PALAVRA_SIMPLES.findall(lexico.dobrar(texto))
         return any(tuple(palavras[k:k + len(r)]) == r for r in rec.listas.get("recusas_de_memoria", ())
                    for k in range(len(palavras)))
