@@ -1,4 +1,4 @@
-# Transição para o Codex — Athena Fênix (estado de 04/12/2026)
+# Transição para o Codex — Athena Fênix (estado final do Claude, 04/12/2026)
 
 Documento de passagem: o Codex deve conseguir continuar daqui **sem reinvestigar** o projeto nem depender da memória de sessões do Claude. Regras gerais: `AGENTS.md`. Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`.
 
@@ -12,8 +12,8 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. **Commits e pushes de 04/12 autori
 | `fenix/f02-lab` | `4af16d5` | `athena-f02-lab` | v04.2 + piloto de pesquisa + menores do Bob + teste real | experimental (há arquivos P47 NÃO rastreados nessa worktree: pertencem a `fenix/f02-lab-p47`) |
 | `fenix/f02-lab-p47` | `337e0ae` | — | identidade P47 | experimental, fora da integração |
 | `fenix/f03-memoria` | `942fe8d` | `athena-f03-memoria` | F01.2 r5 + F03.1–F03.3 | experimental |
-| `fenix/integracao` | `64ac0a2` | — | merge `3556056` (f02-lab + f03) + F03.4 + encerramento F02/F03 + ratificação F03.2 | experimental; **árvore da auditoria da F03** |
-| `fenix/f04-hud` | (último commit desta branch) | `athena-integracao` | integração + F04.0 HUD | experimental |
+| `fenix/integracao` | `64ac0a2` | — | merge `3556056` (f02-lab + f03) + F03.4 + encerramento F02/F03 + ratificação F03.2 | experimental; código idêntico a `3556056` (o `64ac0a2` só acrescenta documentação), validado com 1423; a auditoria passou para `f04-hud` |
+| `fenix/f04-hud` | `f6d7270` (+ commit de documentação final) | `athena-integracao` | integração + F04.0 + F04.1 (HUD ligado ao servidor) + investigação F05 | experimental; **árvore da auditoria consolidada** |
 
 Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud`.
 
@@ -33,9 +33,10 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 |---|---|
 | 001–010 (`docs/decisoes/`) | vigentes; 009 = Bob F01 (CONSOLIDAR); 010 = Bob F02 (CORRIGIR → condições resolvidas, teste real feito) |
 | F-ADR-002 persistência canônica | **aprovada pelo Gegê** |
-| F-ADR-001/003/004/005/006 | propostas (usadas no código, ratificação pendente) |
+| F-ADR-001/003/004/005 e F-ADR-006 (captura, recuperação, manutenção, Recall) | propostas usadas no código; a ratificação formal do conjunto vem com a auditoria consolidada (o ponto "entrega = despacho" da F-ADR-006 JÁ foi ratificado em 04/12) |
 | F03.2 "entrega = despacho" (F-ADR-006) | **ratificada pelo Gegê em 04/12**, com condições conferidas uma a uma; a config lê `[memoria] recuperacao` (só `true`) |
-| F-ADR-007 HUD/presença (F04.0) | proposta; projeção em Python, apresentação só desenha; contrato aditivo (`fontes`, `operacao`) |
+| F-ADR-007 HUD/presença (F04.0/F04.1) | proposta; projeção em Python por conexão, apresentação só desenha; presença por assinatura; sessão/turno reservados sob a trava |
+| F03.2 fases da entrega | documentadas no F-ADR-006 (ordenação, montagem, envio, recebimento, 1º sinal, indeterminada); só eventos do RECEPTOR soltam a admissão |
 
 ## 4. Invariantes e quem os garante
 | Invariante | Componente responsável | Teste que prova |
@@ -51,23 +52,25 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | Consulta à memória (F03.4) só com pedido explícito; publicada sob a transação; valores fora do histórico/diário; Explain exato | `privacidade.decidir_consulta_memoria`, `Armazem.ler_memoria`, `Athena._consultar_memoria` | `test_memoria_consulta` |
 | Interrupção nunca deixa `BEGIN IMMEDIATE` aberto | `AdmissaoDeEntrega.liberar`, `Athena._encerrar_transacao_orfa` | `test_memoria_entrega`, `test_memoria_consulta` |
 | HUD só mostra o que o núcleo confirmou; quadro sem texto da conversa, valores de memória ou argumentos; turno/seq validados; sem rede/dispositivos | `athena/presenca.py` (projeção), `athena/web/hud.js` (só desenho) | `test_presenca_hud` |
-| Configuração nunca contorna gate | `config.carregar` (recuperação fixa em False; capacidades fora do 1º recorte descartadas) | `test_integracao_f02_f03`, `test_memoria_recuperacao` |
+| Configuração nunca contorna gate | `config.carregar` (recuperação só com `[memoria] recuperacao = true` booleano; configs versionadas com a memória desligada; capacidades fora do 1º recorte descartadas) | `test_integracao_f02_f03`, `test_memoria_recuperacao` |
 
 ## 5. Funcionalidades
 - **Homologadas:** fundação F01.1/F01.2 (até r4) — `73613e0`.
-- **Experimentais, desligadas por padrão:** personalidade v04.2 (laboratório); piloto de pesquisa web (teste real feito em 04/12, dentro do roteiro; `ativas = false`, `rede_real = false` no arquivo versionado); F03.1 captura (`[memoria] captura`); F03.2 recuperação (só por código/teste); F03.3 esquecer/corrigir e F03.4 Recall/Explain (com a captura).
+- **Experimentais, desligadas por padrão:** personalidade v04.2 (laboratório); piloto de pesquisa web (teste real feito em 04/12, dentro do roteiro; `ativas = false`, `rede_real = false` no arquivo versionado); F03.1 captura (`[memoria] captura`); F03.2 recuperação (só com `recuperacao = true` explícito numa config local, nunca nas versionadas); F03.3 esquecer/corrigir e F03.4 Recall/Explain (com a captura).
 - **Não integrada:** identidade P47 (`fenix/f02-lab-p47`).
 
 ## 6. Bloqueadores e decisões do Gegê (nenhum bloqueador técnico reproduzível aberto)
-1. Conferir os links do teste real (`docs/fenix/HOMOLOGACAO_PESQUISA_F02.md`) e decidir a homologação da pesquisa.
-2. Rodar a auditoria do Bob da F03 (`checkpoints/auditoria-f03-final/`, pacote único da árvore `3556056`; exige AUTORIZO + chave; estimativa 0,2–0,5 Bobcoin). Antes dela, nenhum dado real na memória.
-3. Avaliar a direção visual do HUD (abrir `athena/web/hud.html`; `?roteiro=busca_com_fontes&passo=11`) e, se quiser, carregar o acervo local pelo botão "acervo local" (nada é copiado).
-4. Aplicar (ou não) a proposta do §10 ao AGENTS.md.
+1. **Auditoria do Bob CONSOLIDADA** (`checkpoints/auditoria-consolidada/`, árvore `f6d7270`: memória F03 + pesquisa pós-auditoria + servidor/HUD F04.1; ~0,3–0,6 Bobcoin; exige AUTORIZO + chave). Antes dela: nenhum dado real na memória e HUD só no laboratório. Substitui `auditoria-f03-final/`.
+2. Conferir os links do teste real (`docs/fenix/HOMOLOGACAO_PESQUISA_F02.md`) para homologar a pesquisa.
+3. Avaliar o protótipo do HUD (direção visual provisória: roxo/lilás/dourado; o SVG NÃO é a identidade definitiva — o acervo original entra pelo botão "acervo local").
+4. Autorizar (ou não) o benchmark de voz da F05 (`docs/fenix/INVESTIGACAO_VOZ_F05.md` §5: baixar 2–3 candidatos fora do repositório).
+5. Aplicar (ou não) a proposta do §10 ao AGENTS.md.
 
 ## 7. Testes e comandos de validação
 - Suíte isolada (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1` na raiz (aceita `-Py <python>` e `-Alvos @("tests/x.py")`). Aceite: N passed, 0 failed, `tentativas de rede externa: 0`.
 - O venv que roda todas as árvores hoje: `%USERPROFILE%\Projeto_Olimpo\fictional-athena\.venv\Scripts\python.exe`.
-- Contagens de 04/12: fundação 838 · `fenix/f02-lab` 1158 · `fenix/f03-memoria` 1014 · `fenix/integracao` (`3556056`) 1423 · `fenix/f04-hud` **1468** (0 falhas, 0 rede externa).
+- Contagens de 04/12: fundação 838 · `fenix/f02-lab` 1158 · `fenix/f03-memoria` 1014 · `fenix/integracao` (`3556056`) 1423 · `fenix/f04-hud` (`f6d7270`) **1484** (0 falhas, 0 rede externa).
+- Vários alvos: `& scripts\isolamento\suite_isolada.ps1 -Py <python> -Alvos @("tests/a.py","tests/b.py")` (array do PowerShell; com vírgula numa string só, o pytest não acha os arquivos).
 - Replays do HUD: `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo versionado estiver defasado).
 - Mutação rápida para conferir que um teste enxerga a regra: remover a condição, rodar o arquivo, ver falhar, restaurar (feito para `not com_fatos` e para o filtro de `_fatos` nas fontes).
 
@@ -81,18 +84,31 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 ## 9. Checkpoints
 `%USERPROFILE%\Projeto_Olimpo\checkpoints\` (fora do git, `SHA256SUMS` conferível com `sha256sum -c SHA256SUMS`). Cada árvore tem um patch a partir do seu commit; aplicar com `git apply` sobre um checkout limpo do commit indicado reproduz a árvore. Revisões do Codex e pareceres do Bob ficam em `revisoes-codex/`, `revisoes-bob/` e `auditoria-*`.
 
-## 10. Coordenação de agentes (proposta para o AGENTS.md — aplicar só com o "ok" do Gegê)
+## 10. Coordenação de agentes
+**Vigência:** o Gegê transferiu a coordenação ao Codex em 04/12/2026 ("Prepare o Codex para assumir integralmente suas responsabilidades"). Até o `AGENTS.md` ser atualizado (texto pronto em `docs/fenix/PROPOSTA_AGENTS_CODEX.md`, aplicar com o "ok" do Gegê), vale esta leitura: onde o `AGENTS.md` diz "revisão do Claude", leia "revisão de um agente que não implementou a mudança"; onde diz "Claude desenha e integra", leia "Codex". **A auditoria do Bob continua obrigatória** para entregas que toquem rede, segredos, servidor ou ferramentas do sistema — nenhum outro revisor a substitui; os demais revisores complementam.
 - Com o Claude fora, o **Codex passa a coordenar** (arquitetura + integração), mantendo: tarefa com escopo, testes antes de concluir, decisões estruturais registradas em `docs/decisoes/`, nenhum commit/push sem o Gegê.
 - Revisão independente continua obrigatória para mudanças em rede, memória ou política: usar o Bob (pago, só com o Gegê) ou o Antigravity/Gemini em modo `plan`; o revisor não pode ser quem implementou.
 - Delegação do Codex a partir de outro agente no Windows: o sandbox somente leitura não lia arquivos do repositório; o material ia embutido por stdin (`codex exec --sandbox read-only ... - < entrada.txt`). Trabalhando direto na worktree, conferir se `workspace-write` lê e escreve normalmente antes de confiar.
 - Copilot: sem CLI de delegação funcional nesta máquina; usar só pelo editor, para tarefas auxiliares.
 
 ## 11. Próxima tarefa executável
-**F04.1 — HUD ligado ao serviço real** (dependências satisfeitas: projeção e HUD da F04.0, servidor web existente).
-1. Serviço (`athena/servidor.py`): `inicio` com `turno` (id do serviço) e `seq` monotônico em todos os eventos do turno; `fim` com `resultado` (concluido/falhou/cancelado); `erro` com `escopo` (sessao/turno); `capacidades` = `presenca.capacidades_de(cfg)` ao conectar. Tudo ADITIVO (o `app.js` atual ignora o que não conhece).
-2. Servir `hud.html|css|js` pela lista fechada `ARQUIVOS_WEB`, atrás do mesmo login/origem; modo ao vivo no `hud.js` = WebSocket autenticado na mesma origem, rodando a MESMA projeção (portar `presenca.py` para o cliente só se medir necessidade; alternativa: servidor manda `{"tipo":"presenca","dado":quadro}`). CSP do HUD passa a `connect-src 'self'`.
-3. Testes: os 12 roteiros como testes de contrato do servidor (eventos reais produzem os mesmos quadros); fonte sem link quando a URL for sanitizada; nenhum dado de conversa no quadro.
-4. **Toca servidor: auditoria do Bob antes de habilitar fora do laboratório** (AGENTS.md).
-Critério: suíte isolada 0 falhas; captura do HUD ao vivo com o Ollama local num turno de pesquisa (laboratório, sem rede real) e num turno de memória sintética.
+F04.1 foi **concluída** (Codex r3 APROVAR COM RESSALVAS; ressalva corrigida e testada). Tarefas independentes, em ordem:
+1. **Quando o Gegê rodar o Bob:** registrar `docs/decisoes/011-auditoria-bob-consolidada.md` (custo, parecer integral no checkpoint) e TRIAR cada achado contra o código antes de aceitar (AGENTS.md). Achado aceito → teste que reproduz → correção → suíte isolada → commit na branch de desenvolvimento.
+2. **F05.0 — benchmark de voz** (só com autorização: `INVESTIGACAO_VOZ_F05.md` §4–§5). Critério: tabela de medidas (latência p50/p95, fator de tempo real, CPU/RAM/VRAM com e sem o Gemma, tempo de interrupção) + avaliação cega do Gegê; nenhum código no núcleo nesta etapa.
+3. **F04.2 (opcional, sem dependência nova):** ícone de bandeja/atalho para abrir `/hud` numa janela pequena do navegador ("modo app"); janela sobreposta a jogos só depois de testes de foco por SO.
 
-Depois: F05 (voz) só com benchmark aprovado; F04.2 (janela sobreposta a jogos) exige testes de foco por SO.
+## 12. Manual de coordenação para o Codex (assumindo integralmente)
+**Estado reproduzível.** O commit final de documentação do Claude é o HEAD de `fenix/f04-hud` (`git log -1 fenix/f04-hud`); o código validado é o de `f6d7270` (1484). A worktree `athena-f02-lab` tem 4 arquivos NÃO rastreados que pertencem à branch `fenix/f02-lab-p47` (não commitar na f02-lab): `config/athena_lab_v042_p47.toml`, `config/persona_v042_p47.md`, `docs/fenix/PERSONALIDADE_P47.md`, `tests/test_persona_p47.py`. Primeira conferência: `git status --short --branch`, `git log -2 --oneline`, `git worktree list`, `git ls-remote origin "refs/heads/fenix/*"`, `sha256sum -c SHA256SUMS` em `checkpoints/`.
+**Ambiente.** Python 3.11+; o venv que roda todas as árvores está em `fictional-athena\.venv`. Se faltar: `py -3.11 -m venv .venv` e `.venv\Scripts\pip install -e ".[dev]"` na raiz da árvore (dependências em `pyproject.toml`). A suíte precisa gravar no TEMP: rode-a com permissão de escrita (não em `--sandbox read-only`). Ollama só para testes ao vivo (`127.0.0.1:11434`, modelo `gemma4:12b-it-qat`).
+**Auditoria do Bob.** O script grava o parecer em `checkpoints/auditoria-consolidada/parecer-consolidado-<data-hora>.json` (+ `.stderr.log`) e mostra o custo (`stats.session_costs`). Encerramento: veredito CONSOLIDAR, ou cada achado bloqueador/importante reproduzido por teste e corrigido (rejeitados com motivo) e a suíte isolada verde. Registro e correções na branch de desenvolvimento mais recente (`fenix/f04-hud` ou a que vier depois), em `docs/decisoes/011-auditoria-bob-consolidada.md`.
+**Promoção (experimental → homologado).** Só o Gegê homologa. Condições: auditoria do Bob encerrada como acima + "ok" explícito do Gegê → registrar a decisão em `docs/decisoes/`, marcar "homologada" no STATUS e, só então, uma config versionada pode ligar a capacidade para dados reais supervisionados. A pesquisa ainda exige a conferência dos links (`HOMOLOGACAO_PESQUISA_F02.md`).
+**Público × privado.** O repositório é PÚBLICO: só o resumo técnico (STATUS, decisões, este documento). Detalhes operacionais e de segurança ficam no dossiê privado, fora do git (`%USERPROFILE%\Projeto_Olimpo\transferencia-2026-11-27\` e `checkpoints\`).
+**Revisores disponíveis.** Bob: `bob run --mode ask ...` pelos scripts dos pacotes (só com o Gegê). Antigravity/Gemini: modo `plan` (somente leitura) — o comando não foi configurado nesta máquina; conferir a instalação antes de depender dele. Codex em outra instância: `codex exec --sandbox read-only --skip-git-repo-check --ephemeral -C <pasta> -o <parecer.md> - < <entrada.txt>` com o material embutido.
+
+**Arquitetura e implementação.** Antes de codar uma fatia: (1) escrever os invariantes e quem garante cada um; (2) se a mudança for estrutural, escrever a proposta ANTES de pedir uma alternativa independente (revisor diferente de quem implementa) e registrar a comparação em `docs/decisoes/propostas/F-ADR-*.md`; (3) critério objetivo de encerramento. Nunca mudar decisão registrada sem o Gegê.
+**Revisores.** Revisor ≠ autor. Mudanças em rede, servidor, memória, política ou segredos → revisão independente obrigatória (Bob: só com o Gegê, pago; Antigravity/Gemini em modo `plan`; outra instância do Codex em `--sandbox read-only` com o diff embutido por stdin). Cada achado: reproduzir com teste antes de aceitar; rejeitados registrados com motivo. Evitar ciclos: depois de APROVAR COM RESSALVAS, corrigir a ressalva com teste e seguir.
+**Branches.** Uma branch por marco, a partir da anterior (`f01-fundacao` → `f02-lab`/`f03-memoria` → `integracao` → `f04-hud` → próxima). Merge entre branches de desenvolvimento como merge de verdade (dois pais). Commits/pushes só nas branches `fenix/*` e só com a autorização vigente do Gegê; conferir `git ls-remote` depois. **Nunca** merge na `main`, force push ou reescrita de histórico publicado.
+**Testes isolados.** `scripts/isolamento/suite_isolada.ps1` (TEMP dedicado, sem perfil/.env, rede externa bloqueada e contada). Durante a implementação: só os arquivos de teste afetados; antes de cada commit: suíte inteira. Aceite: N passed, 0 failed, `tentativas de rede externa: 0`. Mutação rápida para provar que um teste enxerga a regra (remover a condição → ver falhar → restaurar).
+**Checkpoints.** `%USERPROFILE%\Projeto_Olimpo\checkpoints\` (fora do git): patch por estado não commitado ou pacote de auditoria, revisões em `revisoes-codex/`, pareceres em `revisoes-bob/`/`auditoria-*`; sempre atualizar `SHA256SUMS` e conferir com `sha256sum -c SHA256SUMS`. Antes de publicar: varrer o diff por dados privados (nome de usuário do Windows, e-mail, chaves `sk-`/`tvly-`, chaves privadas) — o repositório é PÚBLICO.
+**Limites de segurança (inegociáveis).** Sem dados reais na memória até a homologação; pesquisa real só pelo roteiro e com o "ok" do Gegê; servidor só em 127.0.0.1; nada de microfone/câmera/tela/automação sem marco aprovado; nenhuma dependência pesada nem serviço pago sem autorização; `BOB_API_KEY` só no processo do Bob; configs versionadas sempre com capacidades experimentais desligadas.
+**Manter este documento** a cada incremento (branches/commits, decisões, invariantes, contagens, próxima tarefa).
