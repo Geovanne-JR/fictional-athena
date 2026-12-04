@@ -312,3 +312,23 @@ def test_falha_no_commit_da_liberacao_nunca_deixa_transacao_aberta(tmp_path, rol
         adm.liberar()
         assert falsa.rollbacks == 1 and not arm.db.in_transaction
     adm.liberar()                                 # idempotente
+
+
+def test_aviso_local_do_cerebro_nao_solta_a_admissao(tmp_path):
+    """F03.2 (04/12): só eventos do stream do RECEPTOR provam recebimento. Um aviso gerado localmente pelo
+    cérebro (ex.: antes de reenviar sem ferramentas) não pode soltar a trava com o pedido ainda não recebido."""
+    outro = gravar(tmp_path)
+    resultado, feito = [], threading.Event()
+
+    def esquecer():
+        resultado.append(outro.esquecer(outro.chave_do_fato(FATO)).confirmado)
+        feito.set()
+
+    def entre():                         # depois do aviso local, antes do 1º sinal do receptor
+        threading.Thread(target=esquecer, daemon=True).start()
+        assert not feito.wait(0.3)       # a admissão continua: o esquecimento espera
+
+    cer = CerebroControlado([[Evento("aviso", "o modelo não aceita ferramentas; seguindo sem elas"),
+                              Evento("texto", "Ok.")]], entre=entre)
+    list(athena(tmp_path, cer).responder("bora jogar xadrez"))
+    assert feito.wait(5) and resultado == [True] and no_pedido(cer)

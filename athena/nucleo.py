@@ -27,6 +27,7 @@ from .prompt import (analisar_repeticao, aviso_regras, avisos_de_capacidade, avi
                      pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
 
 MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
+SINAIS_DO_RECEPTOR = frozenset({"pensamento", "texto", "ferramentas", "metricas"})  # F03.2: ver F-ADR-006
 TURNOS_DA_ANCORA = 2  # "Quando?" só reaproveita o assunto de uma busca de até 2 turnos atrás
 
 AVISO_BUSCA = (
@@ -270,7 +271,9 @@ class Athena:
             envio = [{k: v for k, v in m.items() if not k.startswith("_")} for m in enviadas]
             mensagens = [*mensagens_base, *self.memoria.para_modelo(sem_derivadas=sem_memoria), *envio]
             for ev in self.cerebro.conversar(mensagens, ferramentas, self.pensar):
-                if travado:   # 1º sinal de resposta: o pedido com os fatos foi entregue
+                # 1º sinal DO RECEPTOR: só eventos do stream do Ollama provam que ele recebeu o pedido. Aviso gerado
+                # localmente pelo cérebro (ex.: antes de reenviar sem ferramentas) NÃO solta a admissão.
+                if travado and ev.tipo in SINAIS_DO_RECEPTOR:
                     travado = False
                     try:
                         if admissao is not None:

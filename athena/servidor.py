@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -37,6 +38,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .nucleo import Athena
+from .presenca import Projecao, capacidades_de
 
 ENDERECO = "127.0.0.1"  # fixo de propósito: nunca 0.0.0.0
 COOKIE = "athena_sessao"
@@ -50,7 +52,13 @@ ARQUIVOS_WEB = {  # rota → (arquivo, tipo). Lista fechada: nada de servir past
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/estilo.css": ("estilo.css", "text/css; charset=utf-8"),
     "/icone.svg": ("icone.svg", "image/svg+xml"),
+    # F04.1 (experimental): HUD. Página estática; os dados só chegam pelo WebSocket autenticado.
+    "/hud": ("hud.html", "text/html; charset=utf-8"),
+    "/hud.js": ("hud.js", "text/javascript; charset=utf-8"),
+    "/hud.css": ("hud.css", "text/css; charset=utf-8"),
+    "/hud_replays.js": ("hud_replays.js", "text/javascript; charset=utf-8"),
 }
+ROTAS_HUD = frozenset({"/hud"})  # só aqui a CSP aceita imagens blob: (acervo escolhido pelo dono, local)
 
 log = logging.getLogger("athena.servidor")
 
@@ -101,6 +109,18 @@ class Servico:
         self.trava = threading.Lock()
         self.ultima_atividade: float | None = None
         self._aquecendo = threading.Lock()
+        # F04.1: identidade inequívoca de sessão (conversa) e turno. Sessão nova quando a conversa recomeça.
+        self.sessao = secrets.token_hex(6)
+        self._turnos = 0
+        self._observadores: set[Callable[[], None]] = set()
+        self._observadores_trava = threading.Lock()
+
+    def _nova_sessao(self) -> None:
+        self.sessao, self._turnos = secrets.token_hex(6), 0
+
+    def proximo_turno(self) -> str:
+        self._turnos += 1
+        return f"{self.sessao}-{self._turnos}"
 
     @property
     def ocupada(self) -> bool:
@@ -109,10 +129,41 @@ class Servico:
     def iniciar_resposta(self, texto: str, entregar: Callable[[dict | None], None]) -> bool:
         """Começa a responder numa thread. `entregar` recebe cada evento (dict)
         e None no fim. Devolve False se ela já estiver respondendo."""
+        return self.iniciar_turno(texto, entregar) is not None
+
+    def iniciar_turno(self, texto: str, entregar: Callable[[dict | None], None]) -> tuple[str, str] | None:
+        """F04.1: como `iniciar_resposta`, mas devolve a identidade (sessão, turno) reservada SOB a trava, antes de
+        a thread começar (uma despedida no fim do turno não troca a sessão que o `inicio` anuncia). None = ocupada."""
         if not self.trava.acquire(blocking=False):
-            return False
-        threading.Thread(target=self._responder, args=(texto, entregar), daemon=True).start()
-        return True
+            return None
+        try:
+            self.expirar_se_parada()
+            identidade = (self.sessao, self.proximo_turno())
+            threading.Thread(target=self._responder, args=(texto, entregar), daemon=True).start()
+        except BaseException:
+            self.trava.release()
+            raise
+        self._notificar()
+        return identidade
+
+    def observar(self, aviso: Callable[[], None]) -> None:
+        with self._observadores_trava:
+            self._observadores.add(aviso)
+
+    def deixar_de_observar(self, aviso: Callable[[], None]) -> None:
+        with self._observadores_trava:
+            self._observadores.discard(aviso)
+
+    def _notificar(self) -> None:
+        """Disponibilidade mudou (um turno começou ou acabou). Os observadores só são acordados; cada conexão lê
+        `ocupada` na hora: nenhuma identidade nem evento do turno de outra conexão passa por aqui."""
+        with self._observadores_trava:
+            avisos = list(self._observadores)
+        for aviso in avisos:
+            try:
+                aviso()
+            except Exception:  # noqa: BLE001 — um observador quebrado não derruba a resposta
+                pass
 
     def expirar_se_parada(self) -> None:
         """Muito tempo sem mensagem: conversa nova. Chamada antes de responder E
@@ -121,12 +172,14 @@ class Servico:
         if self.ultima_atividade is not None and self.relogio() - self.ultima_atividade > self.sessao_s:
             self.athena.memoria.limpar()
             self.ultima_atividade = None
+            self._nova_sessao()
 
     def _responder(self, texto: str, entregar: Callable[[dict | None], None]) -> None:
         try:
             with self._aquecendo:  # se a página acabou de abrir, espera o aquecimento (Antigravity)
                 pass
-            self.expirar_se_parada()
+            # A expiração já foi aplicada UMA vez, sob a trava, em iniciar_turno (a sessão anunciada no inicio
+            # é a desta resposta; checar de novo aqui podia trocá-la no meio — revisão Codex F04.1 r2).
             despedida = False
             for ev in self.athena.responder(texto):
                 despedida = despedida or ev.tipo == "despedida"
@@ -135,14 +188,16 @@ class Servico:
                 # Como no terminal: despediu, libera a VRAM e a próxima conversa é nova.
                 self.athena.memoria.limpar()
                 self.athena.dormir()
+                self._nova_sessao()
         except Exception as exc:
             # Só tipo e pilha de chamadas: a mensagem da exceção pode carregar dado da conversa.
             log.error("erro ao responder (%s)\n%s", type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
-            entregar({"tipo": "erro", "dado": "Deu um problema aqui do meu lado. Tenta de novo?"})
+            entregar({"tipo": "erro", "dado": "Deu um problema aqui do meu lado. Tenta de novo?", "escopo": "turno"})
         finally:
             self.ultima_atividade = self.relogio()
             self.trava.release()
             entregar(None)
+            self._notificar()
 
     def aquecer_em_segundo_plano(self) -> None:
         """Abriu a página: já carrega o modelo. Se ninguém falar nada, o
@@ -161,8 +216,12 @@ class Servico:
         threading.Thread(target=tarefa, daemon=True).start()
 
     def historico(self) -> list[dict]:
-        if not self.ocupada:
-            self.expirar_se_parada()
+        # Revisão Codex F04.1 r3: expira só SOB a trava (sem corrida com a reserva de sessão/turno).
+        if self.trava.acquire(blocking=False):
+            try:
+                self.expirar_se_parada()
+            finally:
+                self.trava.release()
         if HISTORICO_PROTEGIDO:
             return []  # modo protegido: texto cru da memória não sai por HTTP
         nome = {"user": "voce", "assistant": "athena"}
@@ -201,8 +260,9 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
         # um dos permitidos (achado da auditoria do Bob).
         host = request.headers.get("host", "")
         ws_ok = f" wss://{host} ws://{host}" if host.split(":")[0].lower() in hosts else ""
+        img = "'self' blob:" if request.url.path in ROTAS_HUD else "'self'"
         resp.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            f"default-src 'none'; script-src 'self'; style-src 'self'; img-src {img}; "
             f"manifest-src 'self'; connect-src 'self'{ws_ok}; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
@@ -295,18 +355,58 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
         await websocket.accept()
         if aquecer:
             servico.aquecer_em_segundo_plano()
-        await websocket.send_json({"tipo": "pronta", "dado": {"ocupada": servico.ocupada}})
+        # F04.1: presença sob assinatura (só o HUD pede); o app.js atual não recebe nada novo além de campos.
+        projecao, assinada = Projecao(), False
         loop = asyncio.get_running_loop()
+        disponibilidade: asyncio.Queue = asyncio.Queue()
+        ultima = {"ocupada": servico.ocupada}
+
+        def avisar(fila=disponibilidade):        # chamado da thread da resposta (outro turno começou/acabou)
+            try:
+                loop.call_soon_threadsafe(fila.put_nowait, True)
+            except RuntimeError:
+                pass
+
+        async def enviar(msg: dict) -> None:
+            await websocket.send_text(json.dumps(msg, ensure_ascii=False, default=str))
+            quadro = projecao.aplicar(msg)
+            if assinada:
+                await websocket.send_json({"tipo": "presenca", "dado": quadro.para_json()})
+
+        async def publicar_disponibilidade(forcar: bool = False) -> None:
+            """Só para assinantes: a disponibilidade ATUAL do serviço (sem identidade nem eventos do outro turno)."""
+            atual = servico.ocupada
+            if assinada and (forcar or atual != ultima["ocupada"]):
+                ultima["ocupada"] = atual
+                await enviar({"tipo": "pronta", "dado": {"ocupada": atual, "sessao": servico.sessao}})
+
+        await enviar({"tipo": "pronta", "dado": {"ocupada": servico.ocupada, "sessao": servico.sessao}})
+        servico.observar(avisar)
+        receber = asyncio.ensure_future(websocket.receive_text())
+        aviso = asyncio.ensure_future(disponibilidade.get())
         try:
             while True:
+                feitos, _ = await asyncio.wait({receber, aviso}, return_when=asyncio.FIRST_COMPLETED)
+                if aviso in feitos:
+                    aviso = asyncio.ensure_future(disponibilidade.get())
+                    await publicar_disponibilidade()
+                if receber not in feitos:
+                    continue
+                bruto = receber.result()              # WebSocketDisconnect sobe daqui
+                receber = asyncio.ensure_future(websocket.receive_text())
                 try:
-                    msg = json.loads(await websocket.receive_text())
+                    msg = json.loads(bruto)
                 except ValueError:
                     continue
                 if not isinstance(msg, dict):
                     continue
                 if msg.get("tipo") == "ping":
-                    await websocket.send_json({"tipo": "pong"})
+                    await enviar({"tipo": "pong"})
+                    continue
+                if msg.get("tipo") == "assinar_presenca":   # só o HUD: disponibilidade atual + capacidades + quadros
+                    assinada = True
+                    await publicar_disponibilidade(forcar=True)
+                    await enviar({"tipo": "capacidades", "dado": capacidades_de(athena.cfg)})
                     continue
                 texto = str(msg.get("texto", "")).strip()[:MAX_TEXTO]
                 if msg.get("tipo") != "mensagem" or not texto:
@@ -319,15 +419,27 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
                     except RuntimeError:
                         pass  # servidor desligando
 
-                if not servico.iniciar_resposta(texto, entregar):
-                    await websocket.send_json({"tipo": "ocupada"})
+                # Revisão Codex: sessão e turno reservados JUNTOS, sob a trava do serviço, antes da thread começar.
+                identidade = servico.iniciar_turno(texto, entregar)
+                if identidade is None:
+                    await enviar({"tipo": "ocupada"})
                     continue
-                await websocket.send_json({"tipo": "inicio"})
+                sessao, turno = identidade
+                await enviar({"tipo": "inicio", "dado": {"turno": turno, "sessao": sessao}})
+                seq, falhou = 0, False
                 while (ev := await fila.get()) is not None:
-                    await websocket.send_text(json.dumps(ev, ensure_ascii=False, default=str))
-                await websocket.send_json({"tipo": "fim"})
+                    seq += 1
+                    falhou = falhou or ev.get("tipo") == "erro"
+                    await enviar({**ev, "turno": turno, "seq": seq})
+                await enviar({"tipo": "fim", "dado": {"resultado": "falhou" if falhou else "concluido"},
+                              "turno": turno, "seq": seq + 1})
+                await publicar_disponibilidade()   # outro turno pode ter começado enquanto este terminava (Codex r2)
         except (WebSocketDisconnect, RuntimeError, OSError):
             pass  # celular caiu: a resposta em andamento termina sozinha e fica na memória
+        finally:
+            servico.deixar_de_observar(avisar)
+            receber.cancel()
+            aviso.cancel()
 
     return app
 

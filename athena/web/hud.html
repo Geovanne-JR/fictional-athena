@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- F04.0: protótipo SINTÉTICO. Sem rede (connect-src 'none'), sem câmera, microfone, tela ou automação. -->
+<!-- F04.0/F04.1 (experimental): demonstração sintética (arquivo local) ou ao vivo pelo WebSocket da MESMA origem
+     (servidor local autenticado). Sem câmera, microfone, tela, arquivos do PC ou automação. -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self' file:; connect-src 'none'; img-src 'self' blob: data: file:; object-src 'none'; base-uri 'none'; form-action 'none'">
+      content="default-src 'self' file:; connect-src 'self'; img-src 'self' blob: data: file:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Athena — HUD (protótipo F04.0)</title>
 <link rel="stylesheet" href="hud.css">
 </head>
@@ -41,7 +42,8 @@
   </section>
 
   <section class="entrada">
-    <input id="campo" type="text" placeholder="Digite aqui (demonstração: nada é enviado)" autocomplete="off">
+    <input id="campo" type="text" placeholder="Digite aqui (demonstração: nada é enviado)" autocomplete="off" maxlength="4000">
+    <div id="conexao" class="conexao"></div>
   </section>
 
   <footer class="controles" aria-label="Controles do protótipo">

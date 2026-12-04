@@ -48,8 +48,8 @@ function svgAvatar(pose) {
            (a > 0 ? 25 : -25) + ' ' + (100 + a) + ' ' + (88 + Math.abs(a) * 0.35) + ')"/>';
   }).join("");
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 260" aria-hidden="true">' +
-    '<rect width="200" height="260" fill="#151826"/>' +
-    '<circle cx="150" cy="52" r="30" fill="#d9b45a" opacity=".9"/><circle cx="141" cy="47" r="28" fill="#151826"/>' + // eclipse
+    '<rect width="200" height="260" fill="#1d1630"/>' +
+    '<circle cx="150" cy="52" r="30" fill="#d9b45a" opacity=".9"/><circle cx="141" cy="47" r="28" fill="#1d1630"/>' + // eclipse
     '<path d="M40 150 C30 90 60 55 100 55 C140 55 170 90 160 150 C168 190 150 215 140 230 L60 230 C50 215 32 190 40 150 Z" fill="#b9472f"/>' + // cabelo
     '<path d="M52 120 c-8 20 -4 45 4 60 M148 120 c8 20 4 45 -4 60" stroke="#8f3422" stroke-width="5" fill="none"/>' + // ondas
     '<ellipse cx="100" cy="135" rx="38" ry="46" fill="#f1cfb4"/>' + // rosto
@@ -124,12 +124,12 @@ function desenhar(q) {
   const c = q.capacidades || {};
   if (!Object.keys(c).length) item(caps, "desconhecidas (sem confirmação do serviço)", "off");
   else {
-    item(caps, "Busca: " + ({ desligada: "desligada", laboratorio: "laboratório", rede_real: "rede real" }[c.busca] || "desconhecida"),
+    item(caps, "Busca: " + ({ desligada: "desligada", laboratorio: "laboratório (rede real bloqueada)", rede_real: "rede real" }[c.busca] || "desconhecida"),
          c.busca === "rede_real" ? "real" : c.busca === "laboratorio" ? "on" : "off");
     item(caps, "Anotar: " + (c.memoria_captura ? "ligado" : "desligado"), c.memoria_captura ? "on" : "off");
     item(caps, "Lembrar na conversa: " + (c.memoria_recuperacao ? "ligado" : "desligado"), c.memoria_recuperacao ? "on" : "off");
-    item(caps, "Microfone: " + (c.microfone ? "ligado" : "desligado"), c.microfone ? "real" : "off");
-    item(caps, "Tela: " + (c.tela ? "capturada" : "não capturada"), c.tela ? "real" : "off");
+    item(caps, "Microfone: " + (c.microfone ? "ligado" : "bloqueado (não implementado)"), c.microfone ? "real" : "off");
+    item(caps, "Tela: " + (c.tela ? "capturada" : "bloqueada (sem captura)"), c.tela ? "real" : "off");
   }
   const ops = $("operacoes"); ops.replaceChildren();
   (q.memoria || []).forEach(function (m) { const r = rotuloMemoria(m); item(ops, r[0], r[1]); });
@@ -150,7 +150,61 @@ function desenhar(q) {
     li.appendChild(titulo); li.appendChild(meta); fontes.appendChild(li);
   });
   const avisos = $("avisos"); avisos.replaceChildren();
+  if (q.recusa === "ocupada") item(avisos, "Mensagem não enviada: outro turno em curso. O texto ficou no campo.");
   (q.avisos || []).forEach(function (t) { item(avisos, t); });
+}
+
+// ── F04.1: AO VIVO — WebSocket da MESMA origem (servidor local, login por cookie). Os quadros vêm prontos da
+// projeção no servidor; o cliente só deriva o que ele mesmo observa: a própria conexão caiu. ──
+let canal = null, espera = 2000;
+function conexao(texto) { $("conexao").textContent = texto; }
+function aoVivo() {
+  document.querySelector(".controles").hidden = true;
+  $("campo").placeholder = "Fale com a Athena (Enter envia)";
+  $("campo").addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !canal || canal.readyState !== 1) return;
+    const texto = $("campo").value.trim().slice(0, 4000);
+    if (!texto) return;
+    canal.send(JSON.stringify({ tipo: "mensagem", texto: texto }));
+    local.pendente = { texto: texto, turnoAntes: (local.ultimo || {}).turno || "" };   // rascunho fica até o início
+  });
+  // (foco, discreto, avatar e acervo já foram ligados na inicialização comum)
+  const preferencias = document.createElement("div");   // modo discreto/avatar/acervo continuam disponíveis
+  preferencias.className = "controles";
+  ["discreto", "semavatar", "acervo"].forEach(function (id) { preferencias.appendChild($(id).closest("label")); });
+  $("hud").appendChild(preferencias);
+  desenhar(QUADRO_VAZIO);
+  conectar();
+}
+const QUADRO_VAZIO = { sessao: "desconhecida", fase: "ociosa", conclusao: "", memoria: [], ferramentas: [],
+                       ferramentas_anunciadas: [], sem_desfecho: [], fontes: [], avisos: [], capacidades: {} };
+function conectar() {
+  conexao("conectando ao serviço local…");
+  canal = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  canal.onopen = function () { espera = 2000; conexao(""); canal.send(JSON.stringify({ tipo: "assinar_presenca" })); };
+  canal.onmessage = function (e) {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch (_) { return; }
+    if (!(msg && msg.tipo === "presenca" && msg.dado && typeof msg.dado === "object")) return;
+    const q = msg.dado;
+    // o rascunho só sai do campo quando o serviço CONFIRMA o início de um turno novo
+    if (local.pendente && q.turno && q.turno !== local.pendente.turnoAntes && q.fase !== "ociosa") {
+      if ($("campo").value.trim() === local.pendente.texto) $("campo").value = "";
+      local.pendente = null;
+    }
+    if (q.recusa === "ocupada") local.pendente = null;   // recusado: o texto continua no campo para reenviar
+    desenhar(q);
+  };
+  canal.onclose = function (e) {
+    const q = local.ultimo || QUADRO_VAZIO;
+    const emTurno = ["processando", "refletindo", "respondendo"].indexOf(q.fase) >= 0;
+    desenhar(Object.assign({}, q, { sessao: "indisponivel", fase: "ociosa", capacidades: {},
+                                    conclusao: emTurno ? "desconhecida" : q.conclusao }));
+    if (e.code === 1008) { conexao("sem login: entre pela página principal (/) e volte."); return; }
+    conexao("conexão perdida; tentando de novo em " + Math.round(espera / 1000) + " s");
+    setTimeout(conectar, espera);
+    espera = Math.min(espera * 2, 30000);
+  };
 }
 
 // ── reprodução dos roteiros sintéticos ──
@@ -191,8 +245,9 @@ document.addEventListener("DOMContentLoaded", function () {
   $("acervo").addEventListener("change", function (e) { carregarAcervo(e.target.files); if (local.ultimo) desenhar(local.ultimo); });
   $("campo").addEventListener("focus", function () { local.campoFocado = true; if (local.ultimo) desenhar(local.ultimo); });
   $("campo").addEventListener("blur", function () { local.campoFocado = false; if (local.ultimo) desenhar(local.ultimo); });
-  // atalho de demonstração/revisão: hud.html?roteiro=<nome>&passo=<n> (só lê a própria URL)
   const params = new URLSearchParams(location.search);
+  if (/^https?:$/.test(location.protocol) && !params.has("demo")) { aoVivo(); return; }
+  // atalho de demonstração/revisão: hud.html?roteiro=<nome>&passo=<n> (só lê a própria URL)
   const alvo = replays.findIndex(function (r) { return r.nome === params.get("roteiro"); });
   iniciar(alvo >= 0 ? alvo : 0);
   $("roteiro").value = String(alvo >= 0 ? alvo : 0);

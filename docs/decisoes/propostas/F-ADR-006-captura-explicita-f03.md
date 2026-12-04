@@ -113,3 +113,19 @@ Merge de 3 vias (base `73613e0`) da `fenix/f02-lab` (v04.2 + piloto de pesquisa)
 **Consequência:** `config.carregar` passa a ler `[memoria] recuperacao` (só `true` booleano liga; testes com `"true"`, `1`, ausente). As configs versionadas continuam com a memória desligada; só dados sintéticos até a homologação.
 
 **Encerramento — interações conferidas:** verificador ("anotei" exige gravação; "apaguei/corrigi a anotação" dito pelo modelo é sempre retido, `tests/test_f03_encerramento.py`); pesquisa (turno com fato sem busca, derivada não vira origem de fonte, `test_integracao_f02_f03.py`); histórico (marcadores, redação); Privacy Core (captura/correção pela mesma classificação; chave derivada fora dela). Pacote único para o Bob: `checkpoints/auditoria-f03-final/` (árvore `3556056`), não executado.
+
+## F03.2 — fases da entrega, documentadas separadamente (04/12/2026, pedido do Gegê)
+Conferidas contra `athena/cerebro.py` (cliente `ollama`, `Client.chat(stream=True)` → `httpx.Client.stream`) e `Athena._conversar_admitido`. Nenhuma garantia foi relaxada; uma foi FORTALECIDA (item 3).
+
+| Fase | O que é, exatamente | Onde no código | Sob a admissão (`BEGIN IMMEDIATE`)? |
+|---|---|---|---|
+| 0. Ordenação com o esquecimento | `admitir_entrega` abre `BEGIN IMMEDIATE` (a mesma trava de escritor do esquecimento, entre processos) e revalida cada par (id, digest); só os válidos entram no pedido | `Armazem.admitir_entrega`, `_conversar_admitido` | começa aqui |
+| 1. Montagem | o pedido (system + histórico redigido + `[contexto]` com os fatos válidos) é montado em memória; criar o gerador do cérebro **não envia nada** (é a "fila") | `_conversar_admitido` | sim |
+| 2. Início efetivo do envio | no 1º `next()` do gerador, `Client.chat` abre a requisição HTTP `POST /api/chat` (stream) ao Ollama local | `Cerebro.conversar` → `ollama._client._request` | sim |
+| 3. Confirmação de recebimento | **não existe confirmação separada**: o status HTTP 200 chega antes do 1º pedaço, mas não vira evento. A 1ª evidência de que o receptor recebeu o pedido é o 1º evento do **stream do receptor** (`pensamento`, `texto`, `ferramentas` ou `metricas`). **Fortalecido em 04/12:** um `aviso` gerado LOCALMENTE pelo cérebro (ex.: antes de reenviar sem ferramentas) não conta mais como sinal (`SINAIS_DO_RECEPTOR`, teste `test_aviso_local_do_cerebro_nao_solta_a_admissao`). Antes, isso só não acontecia com fato em jogo porque esses turnos rodam sem ferramentas. | `_conversar_admitido` | sim, até este sinal |
+| 4. Primeiro sinal de resposta | o mesmo evento da fase 3: ao recebê-lo, a admissão é liberada (COMMIT; se falhar, ROLLBACK; se falhar, o armazém fecha) e a trava local é solta. A geração continua SEM transação. | `_conversar_admitido` | termina aqui |
+| 5. Entrega indeterminada | se a conexão cair, o cérebro falhar ou o gerador for fechado ANTES do 1º sinal, a admissão é liberada no `finally` e a entrega é tratada como **indeterminada**: o pedido pode ou não ter sido incorporado pelo Ollama; nada é apresentado como revogado, nada é reenviado automaticamente | `_conversar_admitido` (`finally`), `_encerrar_transacao_orfa` | liberada no `finally` |
+| Rodadas seguintes | cada rodada (ferramenta, nova tentativa) repete 0→5: fatos e derivadas esquecidos entre rodadas não voltam (redação por (id, digest) no histórico e nas mensagens em trânsito) | `_conversar_admitido` por rodada | por rodada |
+
+**Ordenação resultante:** esquecimento confirmado antes da fase 0 → o fato não entra; pedido de esquecimento durante 0–4 → espera a liberação (até `ESPERA_TRAVA_MS`, 10 s; se estourar, o esquecimento FALHA, nunca confirma falso); depois da fase 4 → o fato já foi entregue a um pedido em curso: a cópia entregue não é revogada; as rodadas e os turnos seguintes não o reutilizam.
+**Limites (inalterados):** o cache KV interno do Ollama não é controlado; o recebimento é inferido do stream, não confirmado por protocolo.

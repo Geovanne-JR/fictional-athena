@@ -148,10 +148,10 @@ def test_replays_versionados_estao_em_dia_com_a_projecao():
 def test_hud_nao_usa_rede_nem_dispositivos():
     js = (WEB / "hud.js").read_text(encoding="utf-8")
     html = (WEB / "hud.html").read_text(encoding="utf-8")
-    proibidos = ("getUserMedia", "getDisplayMedia", "mediaDevices", "WebSocket", "fetch(", "XMLHttpRequest",
+    proibidos = ("getUserMedia", "getDisplayMedia", "mediaDevices", "fetch(", "XMLHttpRequest",   # WebSocket: test_hud_ao_vivo
                  "sendBeacon", "eval(", "new Function", "localStorage", "geolocation", "Notification")
     assert not [p for p in proibidos if p in js]
-    assert "connect-src 'none'" in html and not re.search(r"""(src|href)=["']https?://""", html)
+    assert "connect-src 'self'" in html and not re.search(r"""(src|href)=["']https?://""", html)
 
 
 def test_innerhtml_so_com_modelo_constante():

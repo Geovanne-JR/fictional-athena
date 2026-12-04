@@ -57,6 +57,7 @@ class Quadro:
     avisos: tuple[str, ...] = ()
     capacidades: dict = field(default_factory=dict)        # vazio = desconhecidas
     erro: str = ""                                          # escopo do erro: sessao | turno | ""
+    recusa: str = ""                                        # "ocupada": o último envio foi recusado (Codex F04.1)
 
     @property
     def sem_desfecho(self) -> tuple[str, ...]:
@@ -89,6 +90,12 @@ def capacidades_de(cfg) -> dict:
             "microfone": False, "tela": False}
 
 
+def _escopo(msg: dict) -> str:
+    """Escopo do erro: no dado (dict) ou no envelope (o servidor mantém o dado em texto para clientes antigos)."""
+    dado = msg.get("dado")
+    return str((dado.get("escopo") if isinstance(dado, dict) else None) or msg.get("escopo") or "turno")
+
+
 class Projecao:
     """Redutor determinístico: `aplicar(msg) -> Quadro`. Mesma sequência → mesmos quadros."""
 
@@ -114,12 +121,13 @@ class Projecao:
         if tipo == "capacidades" and isinstance(dado, dict):
             q = replace(q, capacidades={k: v for k, v in dado.items() if isinstance(k, str)})
         elif tipo == "pronta":
-            q = replace(q, sessao="ocupada" if isinstance(dado, dict) and dado.get("ocupada") else "pronta", erro="")
+            ocupada = isinstance(dado, dict) and bool(dado.get("ocupada"))
+            q = replace(q, sessao="ocupada" if ocupada else "pronta", erro="", recusa=q.recusa if ocupada else "")
         elif tipo == "enviando":                         # o cliente enviou; o serviço ainda não aceitou
             if q.sessao == "pronta" and q.fase in ("ociosa",):
                 q = replace(q, fase="enviando")
         elif tipo == "ocupada":                          # recusa temporária DESTA solicitação; o turno atual segue
-            q = replace(q, fase="ociosa" if q.fase == "enviando" else q.fase)
+            q = replace(q, fase="ociosa" if q.fase == "enviando" else q.fase, recusa="ocupada")
         elif tipo == "inicio":
             turno = str((dado or {}).get("turno", "")) if isinstance(dado, dict) else ""
             em_turno = q.fase in ("processando", "refletindo", "respondendo")
@@ -128,12 +136,12 @@ class Projecao:
                 if turno:
                     self._turnos_vistos.add(turno)
                 q = Quadro(sessao="pronta", fase="processando", turno=turno, capacidades=q.capacidades)
-        elif tipo == "desconexao" or (tipo == "erro" and isinstance(dado, dict) and dado.get("escopo") == "sessao"):
-            q = self._encerrar(q, tipo, dado)          # da SESSÃO: vale sempre
+        elif tipo == "desconexao" or (tipo == "erro" and _escopo(msg) == "sessao"):
+            q = self._encerrar(q, tipo, {"escopo": _escopo(msg)})          # da SESSÃO: vale sempre
         elif tipo in ("fim", "erro"):
             # do TURNO: só se for do turno atual, em ordem (fim/erro atrasado ou repetido é ignorado)
             if q.fase in ("processando", "refletindo", "respondendo") and not self._fora_do_turno(msg):
-                q = self._encerrar(q, tipo, dado)
+                q = self._encerrar(q, tipo, {"escopo": _escopo(msg)} if tipo == "erro" else dado)
         elif q.fase in ("processando", "refletindo", "respondendo") and not self._fora_do_turno(msg):
             q = self._no_turno(q, tipo, dado)
         self.quadro = q
