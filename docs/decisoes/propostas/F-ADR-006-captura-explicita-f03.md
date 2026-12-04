@@ -99,3 +99,17 @@ Suíte (Windows, isolada, rede externa bloqueada): **1014 aprovados, 0 falhas, 0
 
 ## Integração F02 + F03 (04/12/2026, branch `fenix/integracao`)
 Merge de 3 vias (base `73613e0`) da `fenix/f02-lab` (v04.2 + piloto de pesquisa) sobre a F03. Regras: memória decide antes das regras da v04; busca automática exige `_liberada("buscar_web") and not com_fatos`; `[contexto]` por rodada com os fatos admitidos sobre a diretiva v04.2; rodapé e marca `_fatos` juntos; `avisos_v04(..., bool(ferramentas_turno))`. Revisão do Codex: REJEITAR com 2 achados — (1) resposta derivada de fato contava como origem conhecida de fonte → **corrigido** (mensagens `_fatos` fora de `FontesDoTurno`; teste + mutação); (2) link vindo só do bloco de fatos seria retido → **rejeitado com motivo**: a captura recusa qualquer domínio/link (`fatos_multiplos`), premissa travada por teste (`test_captura_nao_aceita_dominio_nem_link`); rever se a gramática um dia aceitar links. Testes de interação: `tests/test_integracao_f02_f03.py`.
+
+## Ratificação da F03.2 e encerramento da F03 (04/12/2026)
+**Gegê aprovou "entrega = despacho"**, com condições. Conferência das condições contra o código e os testes:
+| Condição | Onde está garantida |
+|---|---|
+| fronteira de despacho definida e implementada | `Armazem.admitir_entrega` + `Athena._conversar_admitido`: a admissão vai da revalidação até o 1º evento do stream do Ollama (o receptor já recebeu o pedido) |
+| esquecimento confirmado antes do despacho impede a entrega | `test_memoria_entrega::test_e1_*`, `test_derivada_em_transito_*` |
+| fila intermediária não é envio efetivo | criar o gerador do cérebro não despacha nada; a admissão continua até o 1º evento (`test_e2_e3_*`: o esquecimento espera enquanto o pedido está montado e não respondido) |
+| entregue não é apresentado como revogável | aborto = entrega indeterminada (`test_e4_*`); nenhuma mensagem diz "revogado" |
+| nenhuma transação durante toda a geração | trava solta no 1º sinal (`test_e2_e3_*`: o esquecimento confirma com a geração em curso) |
+| próximas rodadas não reutilizam fatos esquecidos | redação de derivadas no histórico e em trânsito por (id, digest) (`test_e5_*`, `test_par_obsoleto_*`, `test_chamada_derivada_*`) |
+**Consequência:** `config.carregar` passa a ler `[memoria] recuperacao` (só `true` booleano liga; testes com `"true"`, `1`, ausente). As configs versionadas continuam com a memória desligada; só dados sintéticos até a homologação.
+
+**Encerramento — interações conferidas:** verificador ("anotei" exige gravação; "apaguei/corrigi a anotação" dito pelo modelo é sempre retido, `tests/test_f03_encerramento.py`); pesquisa (turno com fato sem busca, derivada não vira origem de fonte, `test_integracao_f02_f03.py`); histórico (marcadores, redação); Privacy Core (captura/correção pela mesma classificação; chave derivada fora dela). Pacote único para o Bob: `checkpoints/auditoria-f03-final/` (árvore `3556056`), não executado.
