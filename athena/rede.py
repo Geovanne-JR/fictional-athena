@@ -192,7 +192,9 @@ def _admitir(ctx: object, tipo: str) -> Iterator[None]:
     limite = politica.max_operacoes if politica is not None else None
     # sem teto, a chamada fica igual à da fundação
     if not (ctx.vigencia.iniciar_tentativa(limite) if limite is not None else ctx.vigencia.iniciar_tentativa()):
-        if ctx.vigencia.ativa and limite is not None:
+        # Bob F02 (menor): o motivo vem do contador, que só cresce (quem bateu no teto continua nele);
+        # ler `ativa` aqui fora da trava podia trocar "teto" por "turno encerrado" se o turno acabasse no meio.
+        if limite is not None and ctx.vigencia.tentativas >= limite:
             raise ErroPortao("limite de operações do turno", motivo="limite_de_operacoes")
         raise ErroPortao("efeito externo sem turno vigente")
     item = ctx.efeitos.iniciar(tipo)

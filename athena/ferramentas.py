@@ -432,10 +432,10 @@ def _post_restrito(end: rede.EnderecoBusca, ctx: ContextoTurno) -> bytes:
                       timeout=httpx.Timeout(TIMEOUT_FASE_S)) as cliente:
         with rede.tentativa_https(end, ctx) as (endereco, consulta):  # admite UM efeito "busca"
             falha = _requisitar(cliente, url, endereco, consulta, corpo, prazo)
+            if falha is None and time.monotonic() > prazo:  # Bob F02 (menor): prazo conferido DENTRO da
+                falha = FalhaDeTransporte("prazo_excedido")  # tentativa, para efeito e desfecho coincidirem
             if falha is not None:
                 raise falha  # dentro da tentativa: o efeito fica registrado como "falhou"
-        if time.monotonic() > prazo:
-            raise FalhaDeTransporte("prazo_excedido")
     return bytes(corpo)
 
 
@@ -464,10 +464,11 @@ def _requisitar(cliente: httpx.Client, url: str, endereco: rede.EnderecoBusca, c
             if "text/html" not in resp.headers.get("content-type", "").lower():
                 return FalhaDeTransporte("tipo_nao_suportado")
             for pedaco in resp.iter_bytes():
-                corpo += pedaco
-                if len(corpo) > MAX_BYTES_DECODIFICADOS or resp.num_bytes_downloaded > MAX_BYTES_BRUTOS:
+                # Bob F02 (menor): o teto é conferido ANTES de acumular; nenhum pedaço passa do limite.
+                if len(corpo) + len(pedaco) > MAX_BYTES_DECODIFICADOS or resp.num_bytes_downloaded > MAX_BYTES_BRUTOS:
                     falha = FalhaDeTransporte("resposta_grande_demais")
                     break
+                corpo += pedaco
                 if time.monotonic() > prazo:
                     falha = FalhaDeTransporte("prazo_excedido")
                     break

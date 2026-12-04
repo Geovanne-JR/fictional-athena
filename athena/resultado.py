@@ -130,6 +130,10 @@ COMO_CITAR = ("cada resultado tem um número (ref). Ao usar uma informação, ci
 _URL = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"'“”‘’,;]+", re.I)
 _DOMINIO = re.compile(r"\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|gov|edu|br|io|info|news|tv|uk|pt))\b",
                       re.I)
+# Sufixos de registro de dois níveis: nunca são "o site" de uma fonte (Bob F02, achado menor).
+_SUFIXOS_PUBLICOS = frozenset(f"{a}.{b}" for a in ("com", "org", "net", "gov", "edu", "co", "art", "blog", "jus", "leg",
+                                                    "mil", "nom", "tv", "inf", "app")
+                              for b in ("br", "uk", "pt"))
 _ATRIBUICAO = re.compile(r"\b(segundo|de acordo com|conforme|fonte|fontes|publicou|publicad[oa]|noticiou|informou|"
                          r"no site|pelo site|do site|no portal|reportagem)\b", re.I)
 _REF = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]")
@@ -235,7 +239,9 @@ class FontesDoTurno:
         sabidos = {i["dominio"] for i in self._itens} | self._conhecidos
 
         def conhecido(d: str) -> bool:
-            return any(d == s or s.endswith("." + d) or d.endswith("." + s) for s in sabidos)
+            # Bob F02 (menor): sufixo público ("com.br", "co.uk"...) nunca conta como domínio-pai de uma fonte.
+            pai_valido = d not in _SUFIXOS_PUBLICOS
+            return any(d == s or (pai_valido and s.endswith("." + d)) or d.endswith("." + s) for s in sabidos)
 
         if any(not conhecido(_dominio(m.group(0))) for m in _URL.finditer(frase)):
             return ("fonte",)
