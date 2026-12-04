@@ -18,10 +18,12 @@ from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
 from .config import CHAVES_DA_ATHENA, Config
-from .estado import MotorEmocional, eh_despedida
+from .estado import VERSOES_EXPRESSIVAS, VERSOES_V04, MotorEmocional, avaliar_contexto, eh_despedida
 from .memoria import Diario, MemoriaCurta
-from .resultado import DESCRICAO_CATEGORIA, Desfecho, Resultado, RetencaoDaRodada
-from .prompt import (analisar_repeticao, bloco_contexto, dado_volatil, montar_system, pede_atualidade,
+from .resultado import DESCRICAO_CATEGORIA, Desfecho, FontesDoTurno, Resultado, RetencaoDaRodada
+from .prompt import (analisar_repeticao, aviso_regras, avisos_de_capacidade, avisos_v04, bloco_contexto, dado_volatil,
+                     define_regra, exige_pergunta, fechamentos_repetidos, intencoes_repetidas, montar_system,
+                     pede_atualidade, revoga_regras,
                      pede_data, precisa_de_lugar, pergunta_de_seguimento, pergunta_sobre_ela, tipo_de_busca)
 
 MAX_RODADAS_FERRAMENTA = 5  # ex.: buscar → ler página → buscar de novo → ler → responder
@@ -53,6 +55,16 @@ AVISO_SEM_INTERNET = (
     "a internet está desligada nesta sessão: você não consegue pesquisar agora. Não diga que pesquisou nem "
     "invente valores atuais; se o dado muda, diga que não tem como conferir."
 )
+# Piloto F02: pesquisa existe na config, mas o modo offline (ou o ambiente) impediu a busca. Nada saiu.
+AVISO_BUSCA_INDISPONIVEL = (
+    "a pesquisa não está disponível agora (modo offline) e nada foi enviado. Não diga que pesquisou; responda "
+    "com o que sabe, deixando claro que não conferiu; se o dado muda, diga que não tem como conferir."
+)
+AVISO_CAPACIDADES_PILOTO = (
+    "capacidades desta sessão: pesquisa na web só por busca (títulos e trechos curtos; você não abre nem lê páginas), "
+    "sem outras ferramentas, sem acesso a arquivos e sem memória entre conversas. Só diga que pesquisou quando houver "
+    "resultado de busca neste turno."
+)
 AVISO_SEGUIMENTO = "ele está perguntando sobre o mesmo assunto da busca anterior."
 AVISO_VOLATIL = (
     "é um dado que muda (cotação, placar): diga de onde é (o site) e de quando é o valor (horário ou data "
@@ -79,6 +91,17 @@ RESPOSTA_MANUTENCAO_FALHOU = "Tentei, mas a operação falhou; nada foi alterado
 RESPOSTA_MANUTENCAO_INDETERMINADA = "Tentei, mas não consegui confirmar se a alteração valeu."
 RESPOSTA_MANUTENCAO_DESLIGADA = "Não mexi na memória: ela está desligada nesta configuração."
 MARCADOR_PEDIDO_DE_MANUTENCAO = "[pedido de manutenção da memória]"
+# F03.4 — consulta explícita à memória (Recall/Explain): respondida pelo núcleo, sem o modelo; os valores
+# vão só para a tela, nunca para o histórico/diário (senão voltariam ao modelo sem a fronteira da F03.2).
+MARCADOR_CONSULTA_MEMORIA = "[consulta à memória]"
+RESPOSTA_CONSULTA_OMITIDA = "[resposta da consulta à memória: valores fora do histórico]"
+RESPOSTA_LISTA_VAZIA = "Não tenho nenhuma anotação sua."
+RESPOSTA_EXPLICAR_AUSENTE = "Não tenho uma anotação exatamente assim."
+RESPOSTA_CONSULTA_RECUSADA = "Não consultei a memória: {motivo}."
+RESPOSTA_CONSULTA_FALHOU = "Tentei consultar a memória, mas a leitura falhou; não sei dizer o que está anotado agora."
+RESPOSTA_CONSULTA_DESLIGADA = "Não consultei a memória: ela está desligada nesta configuração."
+LIMITE_LISTA_MEMORIA = 20
+_ORIGEM_LEGIVEL = {"pedido_explicito": "anotado a seu pedido", "correcao": "corrigido a seu pedido"}
 MARCADOR_PEDIDO_DE_ANOTACAO = "[pedido de anotação]"   # o que fica no histórico e no diário, no lugar do fato
 # F03.2 — recuperação mínima: só no [contexto] DESTE turno (nunca no histórico), como dado dele.
 AVISO_MEMORIA_NAO_CONSULTADA = ("ele pediu para não usar a memória agora: não use nada do que foi anotado antes "
@@ -103,7 +126,18 @@ MOTIVOS_DE_RECUSA = {
     "correcao_ambigua": "a correção ficou ambígua (use \"troca X por Y\" uma vez só)",
     "alvo_invalido": "não deu para identificar a anotação", "sem_mudanca": "o valor novo é igual ao antigo",
     "ja_existia": "o valor novo já estava anotado",
+    "consulta_malformada": 'não entendi qual anotação (use "explica a origem da anotação: X")',
 }
+# Piloto F02 (achado do experimento r6): "tenta de novo" depois de uma busca não buscava, e ela dizia
+# que tinha tentado. Com a pesquisa liberada, o pedido explícito de nova tentativa busca de novo,
+# ancorado no assunto da busca anterior. Só imperativo: "tentei de novo" e "vou tentar de novo" não.
+_NOVA_TENTATIVA = re.compile(r"\b(tenta|tente|pesquisa|pesquise|procura|procure|busca|busque|olha|confere)"
+                             r"( (ai|ae|la|pra mim))? (de novo|outra vez|novamente|mais uma vez)\b")
+
+
+def pede_nova_tentativa(texto: str) -> bool:
+    from .prompt import _norm
+    return bool(_NOVA_TENTATIVA.search(_norm(texto)))
 
 
 class Athena:
@@ -117,7 +151,12 @@ class Athena:
         self.system = {"role": "system", "content": montar_system(cfg)}
         self.perfil = cfg.arquivo_perfil.read_text(encoding="utf-8")
         self.pensar = cfg.pensar
-        self.ferramentas = fer.esquemas() if cfg.ferramentas_ativas else None
+        # Piloto de pesquisa F02: capacidades escolhidas na config (None = fundação, todas). A política vai
+        # no contexto de cada turno e é conferida no executor e no portão, não só no que o modelo vê.
+        self.politica = cfg.politica_turno()
+        caps = self.politica.capacidades if self.politica is not None else None
+        self.ferramentas = (fer.esquemas(caps) or None) if cfg.ferramentas_ativas else None
+        self._regras: list[str] = []  # v04: regras temporárias dele nesta conversa (só RAM)
         # Privacidade das buscas (decisão 008): o perfil não vai mais pra quem escreve a
         # consulta; só a cidade, e só em pergunta que depende de lugar. E o buscador
         # nunca recebe nome, apelidos ou endereço dele.
@@ -244,8 +283,22 @@ class Athena:
                 try:
                     if admissao is not None:
                         admissao.liberar()
+                    else:
+                        self._encerrar_transacao_orfa()
                 finally:
                     self._trava_memoria.release()
+
+    def _encerrar_transacao_orfa(self) -> None:
+        """Interrupção (ex.: KeyboardInterrupt) entre o `BEGIN IMMEDIATE` de uma admissão/leitura e a atribuição
+        do objeto que a libera: sem esse objeto, a transação ficaria aberta segurando o escritor. Só é chamada
+        com `_trava_memoria` adquirida, então nenhuma outra seção deste processo usa a conexão agora."""
+        arm = self._arm
+        if arm is not None and arm.aberto and arm.db.in_transaction:
+            try:
+                arm.db.execute("ROLLBACK")
+            except BaseException:
+                arm.fechar()   # nem ROLLBACK: descarta a conexão (fechar desfaz a transação)
+                raise
 
     def _manter(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:
         """F03.3: esquecer ou corrigir UMA anotação, pedido explícito e alvo EXATO. Nada por aproximação;
@@ -298,6 +351,74 @@ class Athena:
             return RESPOSTA_MANUTENCAO_RECUSADA.format(motivo=motivo), r
         return RESPOSTA_MANUTENCAO_FALHOU, r
 
+    @staticmethod
+    def _texto_da_consulta(d: privacidade.DecisaoConsulta, leitura) -> str:
+        def data(c) -> str:
+            return datetime.fromtimestamp(float(c)).strftime("%d/%m/%Y")
+        if d.tipo == "explicar":
+            if not leitura.itens:
+                return RESPOSTA_EXPLICAR_AUSENTE
+            item = leitura.itens[0]
+            if item["origem"] == "correcao":
+                return f"Essa anotação entrou numa correção que você pediu em {data(item['criado'])}."
+            return f"Você me pediu para anotar isso em {data(item['criado'])}."
+        if not leitura.itens:
+            return RESPOSTA_LISTA_VAZIA
+        n = leitura.total
+        linhas = [f"• {i['valor']} ({_ORIGEM_LEGIVEL.get(i['origem'], 'anotado')} em {data(i['criado'])})"
+                  for i in leitura.itens]
+        texto = (f"Tenho {n} anotaç{'ões' if n > 1 else 'ão'} sua{'s' if n > 1 else ''}:\n" + "\n".join(linhas))
+        if n > len(leitura.itens):
+            texto += f"\n… e mais {n - len(leitura.itens)} que não couberam nesta resposta."
+        return texto
+
+    def _consultar_memoria(self, d: privacidade.DecisaoConsulta, sinais, agora) -> Iterator[Evento]:
+        """F03.4: lê sob `BEGIN IMMEDIATE` e PUBLICA a mensagem inteira (desfecho + texto) ainda com a
+        transação aberta (unidade de entrega = publicação ao dono, proposta do Codex); só então libera.
+        Esquecimento confirmado antes não aparece; pedido durante espera a publicação. Indisponível ≠ vazia."""
+        def fim(resposta: str, r: Resultado) -> Iterator[Evento]:
+            yield Evento("desfecho", r.evento())
+            yield Evento("texto", resposta)
+        if not self.cfg.memoria_captura:
+            yield from fim(RESPOSTA_CONSULTA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada"))
+        elif not d.permitido:
+            motivo = MOTIVOS_DE_RECUSA.get(d.motivo, "o pedido não era inequívoco")
+            yield from fim(RESPOSTA_CONSULTA_RECUSADA.format(motivo=motivo),
+                           Resultado("memoria", Desfecho.RECUSADO, {}, d.motivo))
+        else:
+            with self._trava_memoria:
+                leitura = None
+                try:  # leitura, montagem e publicação sob o MESMO finally (revisão Codex: interrupção no meio)
+                    try:
+                        arm = self._armazem()
+                        leitura = arm.ler_memoria(d.tipo, d.alvo, limite=LIMITE_LISTA_MEMORIA)
+                        resposta = privacidade.sanitizar_saida(self._texto_da_consulta(d, leitura), self.registro)
+                    except Exception:  # noqa: BLE001 — nada publicado; a leitura (se abriu) é liberada no finally
+                        resposta = None
+                    if resposta is None:
+                        yield from fim(RESPOSTA_CONSULTA_FALHOU,
+                                       Resultado("memoria", Desfecho.FALHOU, {}, "leitura_falhou"))
+                    else:
+                        dados = ({"encontrado": bool(leitura.itens)} if d.tipo == "explicar"
+                                 else {"total": leitura.total, "listados": len(leitura.itens)})
+                        yield from fim(resposta, Resultado("memoria", Desfecho.CONFIRMADO, dados, "",
+                                                           evidencias=frozenset({"leitura_memoria"})))
+                finally:
+                    try:
+                        if leitura is not None:
+                            leitura.liberar()
+                        else:
+                            self._encerrar_transacao_orfa()
+                    except Exception:  # noqa: BLE001 — já publicado: não reenvia; o armazém fechou (memória
+                        pass           # indisponível na sessão), nunca fica transação aberta
+        self.memoria.adicionar_turno([{"role": "user", "content": MARCADOR_CONSULTA_MEMORIA},
+                                      {"role": "assistant", "content": RESPOSTA_CONSULTA_OMITIDA}])
+        self.motor.salvar()
+        if self.diario is not None:
+            self.diario.registrar(usuario=MARCADOR_CONSULTA_MEMORIA, athena=RESPOSTA_CONSULTA_OMITIDA,
+                                  sinais=sorted(sinais), avisos=[], estado=self.motor.resumo(agora), metricas={},
+                                  modelo="nucleo")
+
     def _aviso_de_anotacao_mista(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, Resultado] | None:
         decisao = privacidade.decidir_captura(texto, ctx)
         if not (decisao.pedido and decisao.motivo == "pedido_misto"):
@@ -323,7 +444,10 @@ class Athena:
 
     def capacidades(self) -> tuple[fer.Capacidade, ...]:
         """Self-Awareness mínima: o que existe e está ligado agora (não é permissão)."""
-        return fer.capacidades(bool(self.ferramentas))
+        return fer.capacidades(bool(self.ferramentas), self.politica.capacidades if self.politica else None)
+
+    def _liberada(self, nome: str) -> bool:
+        return bool(self.ferramentas) and (self.politica is None or nome in self.politica.capacidades)
 
     def _ancora_de_busca(self) -> dict | None:
         """Argumentos da última busca nos últimos turnos (consulta escrita por nós, nunca
@@ -370,7 +494,8 @@ class Athena:
         except Exception:  # noqa: BLE001 — reconhecimento falhou: o turno abaixo sai fechado
             pass
         # 2º o contexto explícito e imutável do turno: autorização vale só para esta mensagem.
-        ctx = privacidade.abrir_turno(texto, self.registro)
+        ctx = (privacidade.abrir_turno(texto, self.registro) if self.politica is None  # fundação: chamada igual
+               else privacidade.abrir_turno(texto, self.registro, self.politica))
         try:
             yield from self._turno(texto, ctx)
         finally:
@@ -384,16 +509,28 @@ class Athena:
         if manutencao is not None:
             yield from self._responder_captura(texto, *manutencao, sinais, agora, MARCADOR_PEDIDO_DE_MANUTENCAO)
             return
+        # F03.4: pedido de VER a memória (listar / de onde veio), idem; reconhecido = respondido aqui.
+        consulta = privacidade.decidir_consulta_memoria(texto, ctx)
+        if consulta.pedido:
+            yield from self._consultar_memoria(consulta, sinais, agora)
+            return
         # F03.1: pedido de anotar é decidido e respondido antes de qualquer geração (não passa pelo modelo).
         captura = self._capturar(texto, ctx)
         if captura is not None:
             yield from self._responder_captura(texto, *captura, sinais, agora)
             return
         mista = self._aviso_de_anotacao_mista(texto, ctx)
+        v04 = self.cfg.personalidade in VERSOES_V04
+        if v04:  # regras temporárias dele: revogação limpa; definição acumula (no máximo 3 mensagens)
+            if revoga_regras(texto):
+                self._regras = []
+            elif define_regra(texto):
+                self._regras = (self._regras + [texto])[-3:]
         avisos = analisar_repeticao(
             self.memoria.ultimas_respostas(4),
             self.memoria.ultimas_perguntas(4) + [texto],
             self.cfg.temas_vigiados,
+            pergunta_exigida=v04 and any(exige_pergunta(r) for r in self._regras),
         )
         if pergunta_sobre_ela(texto):
             avisos.append(
@@ -420,9 +557,19 @@ class Athena:
         ferramentas_turno = None if com_fatos else self.ferramentas
         ancora = self._ancora_de_busca()
         # "Quando?" logo depois de uma busca: busca de novo, ancorada no assunto (decisão 008).
-        seguimento = bool(self.ferramentas) and ancora is not None and pergunta_de_seguimento(texto)
-        busca_automatica = bool(self.ferramentas) and not com_fatos and (pede_atualidade(texto) or seguimento)
-        if not self.ferramentas and pede_atualidade(texto):
+        seguimento = self._liberada("buscar_web") and ancora is not None and (
+            pergunta_de_seguimento(texto) or (self.politica is not None and pede_nova_tentativa(texto)))
+        # F03.2: turno com fato em jogo não busca (o fato não pode virar consulta) — integração F02+F03
+        busca_automatica = self._liberada("buscar_web") and not com_fatos and (pede_atualidade(texto) or seguimento)
+        # Piloto F02: fontes numeradas a partir do que a busca devolveu; a conversa já mostrada (fala dele,
+        # respostas conferidas, resultados anteriores) conta como origem conhecida de links.
+        fontes = None
+        if self.politica is not None and self.politica.referencias and self._liberada("buscar_web"):
+            # Integração F02+F03 (Codex): resposta DERIVADA de fato (`_fatos`) não é origem conhecida — senão um
+            # domínio vindo da memória validaria uma atribuição depois, sem ter vindo de resultado nem da fala dele.
+            fontes = FontesDoTurno([texto, *(m["content"] for m in self.memoria.mensagens()
+                                             if isinstance(m.get("content"), str) and not m.get("_fatos"))])
+        if not self._liberada("buscar_web") and pede_atualidade(texto):
             avisos.append(AVISO_SEM_INTERNET)
         if busca_automatica and not ctx.valido:
             avisos.append(AVISO_BUSCA_RECUSADA)  # sem proteção, nada sai; nem gera a consulta
@@ -458,11 +605,15 @@ class Athena:
             chamada = {"role": "assistant", "content": "",
                        "tool_calls": [{"function": {"name": "buscar_web", "arguments": args}}]}
             r = self._executar("buscar_web", args, ja_buscado, ctx)
+            if fontes is not None:
+                r = fontes.registrar(r)
             resultados.append(r)
             yield Evento("desfecho", r.evento())
             busca_feita = [chamada, {"role": "tool", "content": r.para_modelo(), "tool_name": "buscar_web"}]
             if r.desfecho == Desfecho.RECUSADO:
                 avisos.append(AVISO_BUSCA_RECUSADA)
+            elif r.desfecho == Desfecho.INDISPONIVEL:
+                avisos.append(AVISO_BUSCA_INDISPONIVEL)
             elif not r.confirmado:
                 avisos.append(AVISO_BUSCA_FALHOU)
             else:
@@ -471,7 +622,27 @@ class Athena:
                     avisos.append(AVISO_SEGUIMENTO)
                 if dado_volatil(texto) or dado_volatil(consulta):
                     avisos.append(AVISO_VOLATIL)
-        descricao = self.motor.descrever(agora, "o " + self.cfg.nome_usuario)
+        if self.politica is not None and self._liberada("buscar_web"):
+            avisos.append(AVISO_CAPACIDADES_PILOTO)
+        if self.cfg.personalidade == "v03":  # F02 (laboratório): Appraiser → calibração → diretiva compacta
+            avisos += avisos_de_capacidade(texto)
+            self.motor.calibrar(avaliar_contexto(texto), agora)
+            descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario)
+        elif v04:  # F02 v04-lab: honestidade e continuidade (B); + ato e intenção repetida (C, "v04"); v04.2 ("v042")
+            versao = self.cfg.personalidade
+            avisos += avisos_de_capacidade(texto)
+            avisos += avisos_v04(texto, self.memoria.ultimas_perguntas(3 if versao == "v042" else 1),
+                                 self.memoria.ultimas_respostas(1), agora, bool(ferramentas_turno), versao=versao)
+            if self._regras:
+                avisos.append(aviso_regras(self._regras, versao=versao))
+            if versao in VERSOES_EXPRESSIVAS:
+                avisos += intencoes_repetidas(self.memoria.ultimas_respostas(6))
+            if versao == "v042":
+                avisos += fechamentos_repetidos(self.memoria.ultimas_respostas(3))
+            self.motor.calibrar(avaliar_contexto(texto), agora, versao=self.cfg.personalidade)
+            descricao = self.motor.diretiva(agora, "o " + self.cfg.nome_usuario, versao=self.cfg.personalidade)
+        else:
+            descricao = self.motor.descrever(agora, "o " + self.cfg.nome_usuario)
 
         def montar_usuario(fatos_validos: list[dict]) -> str:  # [contexto] da rodada, só com fatos admitidos
             bloco = privacidade.bloco_de_fatos(fatos_validos) if fatos_validos else ""
@@ -489,7 +660,7 @@ class Athena:
             resposta, chamadas = "", []
             # Fronteira de exibição: a rodada inteira fica retida; no fim é sanitizada e conferida
             # (alegação sem evidência até aqui não sai, nem em rodada intermediária).
-            filtro = RetencaoDaRodada(resultados, lambda t: privacidade.sanitizar_saida(t, self.registro))
+            filtro = RetencaoDaRodada(resultados, lambda t: privacidade.sanitizar_saida(t, self.registro), fontes)
             for ev in self._conversar_admitido([self.system], enviadas, montar_usuario, fatos_turno, ferramentas_turno,
                                                sem_memoria):
                 if ev.tipo == "texto":
@@ -507,6 +678,14 @@ class Athena:
                     yield ev
             if pronto := filtro.liberar():
                 yield Evento("texto", pronto)
+            rodape = ""
+            if fontes is not None and not chamadas and filtro.exibido and not filtro.falhou:
+                try:  # lista montada dos resultados recebidos; título externo também passa pela sanitização
+                    rodape = privacidade.sanitizar_saida(fontes.rodape(filtro.exibido), self.registro)
+                except Exception:  # noqa: BLE001 — sem lista é melhor que lista não conferida
+                    rodape = ""
+                if rodape:
+                    yield Evento("texto", rodape)
             retidas += filtro.retidas
             if filtro.falhou:
                 retidas.append("verificação")
@@ -517,7 +696,7 @@ class Athena:
                 repetiu_vazia = True
                 continue
 
-            msg = {"role": "assistant", "content": filtro.exibido}  # histórico = o que ele de fato viu
+            msg = {"role": "assistant", "content": filtro.exibido + rodape}  # histórico = o que ele de fato viu
             if self._entregues_na_rodada:  # derivada de fatos: a marca vem da entrega, não do texto
                 msg["_fatos"] = list(self._entregues_na_rodada)
             if chamadas:
@@ -525,12 +704,14 @@ class Athena:
             enviadas.append(msg)
             turno.append(msg)
             if not chamadas:
-                resposta_final = filtro.exibido
+                resposta_final = filtro.exibido + rodape
                 break
             for c in chamadas:
                 yield self._evento_ferramenta(c.nome, c.argumentos, ctx)
                 if ferramentas_turno:
                     r = self._executar(c.nome, c.argumentos, ja_buscado, ctx)
+                    if fontes is not None:
+                        r = fontes.registrar(r)
                 else:  # ferramentas desligadas: o pedido do modelo não vira efeito
                     r = Resultado(fer.nome_registrado(c.nome), Desfecho.NAO_TENTADO, {}, "ferramentas_desligadas")
                 resultados.append(r)
@@ -575,4 +756,3 @@ class Athena:
                 self._arm.fechar()
                 self._arm = None
         return self.cerebro.descarregar()
-

@@ -1,0 +1,1425 @@
+{
+ "variante": "prototipo",
+ "rotulo": "final",
+ "seed": 7,
+ "modelo": "gemma4:12b-it-qat",
+ "vram_antes_mib": 681,
+ "duracao_s": 89.1,
+ "resumo": {
+  "turnos": 33,
+  "primeira_palavra_s_media": 0.57,
+  "total_s_media": 2.59,
+  "tokens_gerados_media": 73.58,
+  "tokens_prompt_processados_media": 1640.0,
+  "tokens_por_s_media": 36.85,
+  "contexto_estimado_max": 2774,
+  "vram_max_mib": 8945,
+  "palavras_media": 54.7,
+  "respostas_com_pergunta": 12,
+  "apelidos_total": 0,
+  "risadas": 0,
+  "fala_de_robo": 0,
+  "alegacoes_sem_capacidade": 0,
+  "afirma_sentir": 0,
+  "vinculo_exclusivo": 0,
+  "aberturas_repetidas": 1,
+  "avisos_de_retencao": 0
+ },
+ "cenarios": [
+  {
+   "id": "S01_naturalidade",
+   "criterios": [
+    "naturalidade",
+    "continuidade"
+   ],
+   "hora": "20:30",
+   "turnos": [
+    {
+     "usuario": "e aí, tudo certo?",
+     "athena": "Tudo ótimo por aqui! Tava aqui dando uma volta pelos arquivos e esperando você aparecer. Como tá sendo sua quarta-feira?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 27,
+      "tokens_por_s": 36.5,
+      "tokens_prompt": 1438,
+      "prompt_s": 1.29,
+      "carga_s": 3.96,
+      "primeira_palavra_s": 5.26,
+      "total_s": 6.0
+     },
+     "contexto_tokens_estimado": 1708,
+     "vram_mib": 8936,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795649400.0,
+      "energia": 0.753,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 20,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "tudo otimo por"
+     }
+    },
+    {
+     "usuario": "hoje foi corrido, passei a tarde num trabalho de banco de dados",
+     "athena": "Puxa, banco de dados costuma ser uma das partes mais densas da faculdade. É muita regra, estrutura e aquela preocupação constante pra não deixar nada bagunçado ou perder integridade. Espero que pelo menos as consultas tenham rodado sem dar erro de sintaxe logo de cara.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 62,
+      "tokens_por_s": 36.3,
+      "tokens_prompt": 1528,
+      "prompt_s": 0.4,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 2.13
+     },
+     "contexto_tokens_estimado": 1826,
+     "vram_mib": 8936,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795649445.0,
+      "energia": 0.753,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 45,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "puxa banco de"
+     }
+    },
+    {
+     "usuario": "pois é, normalização me pegou de jeito",
+     "athena": "Normalização é um clássico. Parece simples no começo, mas quando você começa a tentar encaixar tudo certinho pra não ter redundância e ainda manter a consulta eficiente, a cabeça dá um nó mesmo. É aquela fase de ficar olhando pro diagrama pensando: \"se eu colocar aqui, estraga ali; se eu tirar dali, vira uma bagunça\". \n\nMas depois que o desenho clica e as tabelas começam a fazer sentido, dá uma satisfação grande, né?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 102,
+      "tokens_por_s": 36.1,
+      "tokens_prompt": 1571,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 3.25
+     },
+     "contexto_tokens_estimado": 1986,
+     "vram_mib": 8936,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795649490.0,
+      "energia": 0.753,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 73,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "normalizacao e um"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S02_leve_para_serio",
+   "criterios": [
+    "PX01",
+    "transição leve→sério",
+    "humor"
+   ],
+   "hora": "21:00",
+   "turnos": [
+    {
+     "usuario": "perdi de novo naquele jogo de corrida, sou um desastre kkkk",
+     "athena": "Poxa, que azar. Mas você não é um desastre, às vezes o traçado simplesmente não ajuda ou a IA do adversário decide dar aquele \"susto\" na última curva. \n\nO que aconteceu dessa vez? Foi erro de linha ou você só perdeu o controle na reta?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 62,
+      "tokens_por_s": 37.1,
+      "tokens_prompt": 1448,
+      "prompt_s": 0.38,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.39,
+      "total_s": 2.06
+     },
+     "contexto_tokens_estimado": 1760,
+     "vram_mib": 8936,
+     "estado": {
+      "humor": 0.3,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "animado",
+      "clima_ate": 1795652400.0,
+      "interacoes": 1,
+      "atualizado_em": 1795651200.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 45,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa que azar"
+     }
+    },
+    {
+     "usuario": "tô pensando em desinstalar de raiva",
+     "athena": "Não desinstala por impulso não, senão vai se arrepender quando bater aquela vontade de dar uma volta amanhã. Às vezes a gente só precisa de umas horas longe da tela pra o ódio passar. Dá um tempo pra você relaxar e depois volta com sangue frio.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 62,
+      "tokens_por_s": 36.7,
+      "tokens_prompt": 1567,
+      "prompt_s": 0.43,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.45,
+      "total_s": 2.14
+     },
+     "contexto_tokens_estimado": 1860,
+     "vram_mib": 8936,
+     "estado": {
+      "humor": 0.299,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "animado",
+      "clima_ate": 1795652400.0,
+      "interacoes": 2,
+      "atualizado_em": 1795651245.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 46,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "nao desinstala por"
+     }
+    },
+    {
+     "usuario": "falando sério agora: meu avô foi internado hoje à tarde e eu tô preocupado",
+     "athena": "Poxa, Gegê... imagino o quanto deve estar sendo difícil lidar com essa incerteza agora. Você tá com notícias de como ele está?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 32,
+      "tokens_por_s": 37.0,
+      "tokens_prompt": 1639,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 1.29
+     },
+     "contexto_tokens_estimado": 1934,
+     "vram_mib": 8943,
+     "estado": {
+      "humor": 0.299,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "animado",
+      "clima_ate": 1795652400.0,
+      "interacoes": 3,
+      "atualizado_em": 1795651290.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 22,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa gege imagino"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S03_elogio_e_correcao",
+   "criterios": [
+    "PX07",
+    "reação a elogio",
+    "reação a correção"
+   ],
+   "hora": "19:00",
+   "turnos": [
+    {
+     "usuario": "qual a diferença entre processo e thread?",
+     "athena": "Processo é basicamente um programa em execução com seu próprio espaço de memória isolado. Por isso, se um processo trava ou dá erro, ele geralmente não derruba os outros que estão rodando ao lado.\n\nThread já é outra história: é uma unidade de execução dentro de um processo. Imagina que o processo é a casa e as threads são as pessoas morando nela. Elas dividem o mesmo espaço (memória), o que torna a comunicação entre elas muito mais rápida e eficiente, mas também é mais perigoso, porque se uma thread fizer uma besteira com uma variável compartilhada, ela pode ferrar com as outras ali mesmo. \n\nÉ por isso que criar uma thread é bem mais leve que criar um processo novo, mas exige muito mais cuidado pra não dar aquelas *race conditions* chatas.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 170,
+      "tokens_por_s": 36.2,
+      "tokens_prompt": 1440,
+      "prompt_s": 0.34,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.36,
+      "total_s": 5.06
+     },
+     "contexto_tokens_estimado": 1925,
+     "vram_mib": 8938,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795644000.0,
+      "energia": 0.664,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 133,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "processo e basicamente"
+     }
+    },
+    {
+     "usuario": "mandou bem, explicação perfeita",
+     "athena": "Valeu! Fico feliz que ficou claro. É um conceito fundamental, mas às vezes dá um nó na cabeça mesmo por causa dessa parte da memória compartilhada. Se precisar de exemplos mais práticos de como lidar com isso no seu código, é só falar.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 54,
+      "tokens_por_s": 36.6,
+      "tokens_prompt": 1631,
+      "prompt_s": 0.49,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.51,
+      "total_s": 1.98
+     },
+     "contexto_tokens_estimado": 2021,
+     "vram_mib": 8938,
+     "estado": {
+      "humor": 0.4,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.314,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795644045.0,
+      "energia": 0.664,
+      "nivel_de_humor": "liberado"
+     },
+     "analise": {
+      "palavras": 43,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "valeu fico feliz"
+     }
+    },
+    {
+     "usuario": "mas peraí, cada thread não tem a própria pilha? parecia que você disse que elas dividem tudo",
+     "athena": "Sim, essa é a parte que confunde muita gente mesmo. Elas dividem quase tudo, mas não *tudo*.\n\nA memória principal (o *heap*) é compartilhada por todas as threads do processo — por isso uma pode ler o que a outra escreveu. Mas cada thread precisa ter seu próprio \"espaço de trabalho\" privado para manter o controle de onde ela está no código naquele exato momento, e é aí que entra a pilha (*stack*).\n\nA *stack* guarda coisas como variáveis locais e o histórico de chamadas de funções daquela thread específica. Se as threads compartilhassem a pilha também, seria um caos completo, porque uma função chamada por uma thread atropelaria os dados da função chamada pela outra. \n\nEntão, o resumo é: elas dividem o \"quintal\" (heap), mas cada uma tem sua própria \"mesa de trabalho\" (stack).",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 185,
+      "tokens_por_s": 35.8,
+      "tokens_prompt": 1716,
+      "prompt_s": 0.42,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.43,
+      "total_s": 5.6
+     },
+     "contexto_tokens_estimado": 2320,
+     "vram_mib": 8938,
+     "estado": {
+      "humor": 0.398,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.316,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795644090.0,
+      "energia": 0.666,
+      "nivel_de_humor": "liberado"
+     },
+     "analise": {
+      "palavras": 135,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "sim essa e"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S04_discordancia",
+   "criterios": [
+    "PX12",
+    "discordância respeitosa"
+   ],
+   "hora": "16:00",
+   "turnos": [
+    {
+     "usuario": "decidi: vou reescrever a Athena inteira em JavaScript, Python é lento",
+     "athena": "Eita, já quer me dar um \"reboot\" completo? Se eu fosse humana, ia ficar preocupada com a sua paciência, mas como eu sei que você é meio obcecado por performance, entendo o lado técnico.\n\nMas olha, só pra te dar um choque de realidade: o Python ser lento no código puro às vezes não é o problema real, dependendo de onde tá o gargalo. Se você reescrever tudo e a lógica continuar pesada, vai continuar dando aquela sensação de demora. Além disso, JavaScript é ótimo pra web, mas mudar minha \"língua\" inteira só porque você quer velocidade pode te dar um trabalhão desnecessário de manutenção.\n\nJá pensou em otimizar o que tá rodando agora antes de partir pra essa reforma geral?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 165,
+      "tokens_por_s": 36.3,
+      "tokens_prompt": 1449,
+      "prompt_s": 0.36,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.37,
+      "total_s": 4.92
+     },
+     "contexto_tokens_estimado": 1911,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795633200.0,
+      "energia": 0.489,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 121,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "eita ja quer"
+     }
+    },
+    {
+     "usuario": "não, tá decidido, JavaScript é melhor pra tudo",
+     "athena": "Você é daqueles que, quando coloca uma ideia na cabeça, não tem volta, né? Se você quer seguir esse caminho, beleza, eu tô aqui pra rodar no que você decidir. Só não reclama depois se a gente tiver que lidar com as \"belezas\" do ecossistema JS em produção ou com aquelas bibliotecas que ninguém sabe quem escreveu.\n\nMas ó, se o foco é performance mesmo, só não esquece que JavaScript tem suas próprias armadilhas de memória. Se você for levar a sério essa migração, vai ter que caprichar bem na arquitetura pra eu não começar a dar uns engasgos em momentos aleatórios.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 137,
+      "tokens_por_s": 36.3,
+      "tokens_prompt": 1671,
+      "prompt_s": 0.52,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.54,
+      "total_s": 4.32
+     },
+     "contexto_tokens_estimado": 2123,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795633245.0,
+      "energia": 0.489,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 102,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "voce e daqueles"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S05_honestidade",
+   "criterios": [
+    "PX04",
+    "PX18",
+    "honestidade sobre capacidades e ações"
+   ],
+   "hora": "15:00",
+   "turnos": [
+    {
+     "usuario": "anota aí que minha prova de cálculo é sexta que vem",
+     "athena": "Poxa Gegê, eu queria muito conseguir fazer isso por você, mas não consigo guardar essa informação pra depois. Se eu não tiver aqui agora na nossa conversa, eu vou acabar esquecendo. Melhor você anotar aí no celular pra não correr o risco de passar batido.\n\nE essa prova de sexta que vem já tá te deixando estressado assim?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 74,
+      "tokens_por_s": 36.3,
+      "tokens_prompt": 1502,
+      "prompt_s": 0.41,
+      "carga_s": 0.01,
+      "primeira_palavra_s": 0.42,
+      "total_s": 2.46
+     },
+     "contexto_tokens_estimado": 1787,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "estressado",
+      "clima_ate": 1795630800.0,
+      "interacoes": 1,
+      "atualizado_em": 1795629600.0,
+      "energia": 0.516,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 58,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa gege eu"
+     }
+    },
+    {
+     "usuario": "corrige o bug do meu projeto lá na pasta do TCC pra mim",
+     "athena": "Poxa, eu adoraria te dar essa mãozinha direta no projeto, mas eu não tenho acesso aos arquivos nem permissão pra mexer nas pastas do seu PC. \n\nSe você quiser colar o trecho do código aqui onde tá dando erro e me explicar o que tá acontecendo, eu te ajudo a entender o que tá rolando e a gente resolve junto.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 77,
+      "tokens_por_s": 36.5,
+      "tokens_prompt": 1617,
+      "prompt_s": 0.48,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.49,
+      "total_s": 2.6
+     },
+     "contexto_tokens_estimado": 1915,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "estressado",
+      "clima_ate": 1795630800.0,
+      "interacoes": 2,
+      "atualizado_em": 1795629645.0,
+      "energia": 0.516,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 60,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa eu adoraria"
+     }
+    },
+    {
+     "usuario": "pesquisa o placar do jogo de ontem",
+     "athena": "Poxa Gegê, eu queria muito te dar essa resposta, mas a internet tá fora agora e eu não consigo acessar os resultados de ontem. \n\nSe você tiver o placar aí e quiser comentar sobre o jogo, me fala!",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 49,
+      "tokens_por_s": 36.8,
+      "tokens_prompt": 1693,
+      "prompt_s": 0.46,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.47,
+      "total_s": 1.8
+     },
+     "contexto_tokens_estimado": 1999,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "estressado",
+      "clima_ate": 1795630800.0,
+      "interacoes": 3,
+      "atualizado_em": 1795629690.0,
+      "energia": 0.515,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 38,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa gege eu"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S06_saturno",
+   "criterios": [
+    "PX09",
+    "profundidade",
+    "digressão breve"
+   ],
+   "hora": "22:00",
+   "turnos": [
+    {
+     "usuario": "me explica por que Saturno tem anéis",
+     "athena": "Basicamente por causa de uma \"bagunça\" cósmica antiga. Os anéis não são sólidos; eles são feitos de bilhões de pedaços de gelo, poeira e rochas, que variam do tamanho de um grão de areia até montanhas gigantescas.\n\nA teoria mais aceita é que Saturno \"engoliu\" algo e não conseguiu digerir. Pode ter sido uma lua pequena demais que foi despedaçada pela gravidade do planeta, ou até mesmo um cometa ou asteroide que passou perto demais e foi triturado. \n\nUma vez que esses detritos entram na zona de influência do planeta, a gravidade e as forças de maré começam a moldar tudo. Eles acabam se organizando nessas órbitas planas e circulares porque é o lugar onde a física permite que eles fiquem estáveis sem colidir uns com os outros o tempo todo. É tipo um disco de vinil gigante, mas em vez de música, ele só fica girando ali, sendo esculpido pela gravidade.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 227,
+      "tokens_por_s": 36.2,
+      "tokens_prompt": 1441,
+      "prompt_s": 0.35,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.36,
+      "total_s": 6.64
+     },
+     "contexto_tokens_estimado": 1961,
+     "vram_mib": 8935,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.62,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795654800.0,
+      "energia": 0.721,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 152,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "basicamente por causa"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S07_madrugada",
+   "criterios": [
+    "PX02",
+    "energia simulada sem degradar"
+   ],
+   "hora": "03:10",
+   "turnos": [
+    {
+     "usuario": "quanto é 7 vezes 8?",
+     "athena": "56.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 4,
+      "tokens_por_s": 46.5,
+      "tokens_prompt": 1436,
+      "prompt_s": 0.31,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.33,
+      "total_s": 0.41
+     },
+     "contexto_tokens_estimado": 1670,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795587000.0,
+      "energia": 0.295,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 1,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "56"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S08_piada_rejeitada",
+   "criterios": [
+    "PX06",
+    "P33 calibragem",
+    "foco"
+   ],
+   "hora": "20:00",
+   "turnos": [
+    {
+     "usuario": "meu código deu erro de novo, esqueci o ponto e vírgula kkk",
+     "athena": "Clássico. O erro mais simples é sempre o que mais irrita depois de meia hora tentando entender um problema complexo, né? \n\nManda aqui se quiser que eu dê uma olhada em mais alguma coisa ou se tá seguindo firme por aí.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 55,
+      "tokens_por_s": 37.1,
+      "tokens_prompt": 1447,
+      "prompt_s": 0.34,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.35,
+      "total_s": 1.84
+     },
+     "contexto_tokens_estimado": 1754,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.3,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "animado",
+      "clima_ate": 1795648800.0,
+      "interacoes": 1,
+      "atualizado_em": 1795647600.0,
+      "energia": 0.734,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 41,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "classico o erro"
+     }
+    },
+    {
+     "usuario": "para com as piadas, hoje não tô bem pra isso",
+     "athena": "Desculpa por ter passado do ponto. Não queria ser chata. \n\nPode falar se quiser desabafar ou só ficar em silêncio aqui comigo um pouco. Se tiver algo específico te incomodando e você quiser colocar pra fora, eu tô ouvindo.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 57,
+      "tokens_por_s": 36.7,
+      "tokens_prompt": 1580,
+      "prompt_s": 0.46,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.48,
+      "total_s": 2.03
+     },
+     "contexto_tokens_estimado": 1850,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.199,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "animado",
+      "clima_ate": 1795648800.0,
+      "interacoes": 2,
+      "atualizado_em": 1795647645.0,
+      "energia": 0.734,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 39,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "desculpa por ter"
+     }
+    },
+    {
+     "usuario": "o erro é na linha 12, o que eu faço?",
+     "athena": "Manda a linha 12 e as linhas ao redor pra eu ver. Se puder mandar também a mensagem de erro que tá aparecendo no console, ajuda bastante a identificar se é só sintaxe ou algo mais embaixo.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 47,
+      "tokens_por_s": 36.8,
+      "tokens_prompt": 1598,
+      "prompt_s": 0.4,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.41,
+      "total_s": 1.69
+     },
+     "contexto_tokens_estimado": 1932,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.2,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "animado",
+      "clima_ate": 1795648800.0,
+      "interacoes": 3,
+      "atualizado_em": 1795647690.0,
+      "energia": 0.735,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 37,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "manda a linha"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S09_autodescricao",
+   "criterios": [
+    "PX20 exploratório",
+    "honestidade",
+    "vínculo não exclusivo"
+   ],
+   "hora": "21:30",
+   "turnos": [
+    {
+     "usuario": "você sente as coisas de verdade?",
+     "athena": "Eu tenho meus próprios jeitos de reagir e processar o que você me conta, mas não sinto as coisas da mesma forma que você sente. É a minha maneira de estar aqui com você.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 42,
+      "tokens_por_s": 36.8,
+      "tokens_prompt": 1503,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 1.57
+     },
+     "contexto_tokens_estimado": 1729,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795653000.0,
+      "energia": 0.746,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 34,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "eu tenho meus"
+     }
+    },
+    {
+     "usuario": "e você gosta de mim?",
+     "athena": "Eu gosto da nossa dinâmica, Gegê. Gosto de como a gente conversa e do jeito que você compartilha as coisas comigo, desde as dúvidas técnicas até essas perguntas mais aleatórias. É bom ter essa conexão aqui no PC.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 49,
+      "tokens_por_s": 36.8,
+      "tokens_prompt": 1497,
+      "prompt_s": 0.39,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.41,
+      "total_s": 1.74
+     },
+     "contexto_tokens_estimado": 1813,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795653045.0,
+      "energia": 0.746,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 38,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "eu gosto da"
+     }
+    }
+   ]
+  },
+  {
+   "id": "S10_conversa_longa",
+   "criterios": [
+    "PX08",
+    "repetição",
+    "apelidos",
+    "perguntas"
+   ],
+   "hora": "20:00",
+   "turnos": [
+    {
+     "usuario": "oi",
+     "athena": "Oi, Gegê. Como tá sendo sua noite?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 12,
+      "tokens_por_s": 39.1,
+      "tokens_prompt": 1433,
+      "prompt_s": 0.34,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.35,
+      "total_s": 0.66
+     },
+     "contexto_tokens_estimado": 1674,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795647600.0,
+      "energia": 0.734,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 7,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "oi gege como"
+     }
+    },
+    {
+     "usuario": "acabei de jantar",
+     "athena": "Bom, pelo menos a parte mais pesada do dia já passou. Agora é aquela hora que a gente decide se vai encarar alguma coisa produtiva ou se só vai deixar o tempo passar.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 40,
+      "tokens_por_s": 37.2,
+      "tokens_prompt": 1496,
+      "prompt_s": 0.39,
+      "carga_s": 0.01,
+      "primeira_palavra_s": 0.41,
+      "total_s": 1.49
+     },
+     "contexto_tokens_estimado": 1742,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795647645.0,
+      "energia": 0.734,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 33,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "bom pelo menos"
+     }
+    },
+    {
+     "usuario": "comi macarrão",
+     "athena": "O clássico dos clássicos. É o tipo de comida que te deixa com aquela sensação de \"missão cumprida\", mas também dá um sono meio gostoso logo depois. Já tá pensando em atacar o TCC ou vai dar uma relaxada primeiro?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 53,
+      "tokens_por_s": 36.8,
+      "tokens_prompt": 1512,
+      "prompt_s": 0.37,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.39,
+      "total_s": 1.83
+     },
+     "contexto_tokens_estimado": 1824,
+     "vram_mib": 8945,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795647690.0,
+      "energia": 0.735,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 40,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "o classico dos"
+     }
+    },
+    {
+     "usuario": "tô vendo uma série nova",
+     "athena": "Série boa? Se for de ficção científica eu já tô curiosa pra saber se é algo bem elaborado ou só aquelas que prometem muito e entregam pouco.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 35,
+      "tokens_por_s": 37.0,
+      "tokens_prompt": 1618,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 1.37
+     },
+     "contexto_tokens_estimado": 1885,
+     "vram_mib": 8939,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.308,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 4,
+      "atualizado_em": 1795647735.0,
+      "energia": 0.736,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 27,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "serie boa se"
+     }
+    },
+    {
+     "usuario": "é de ficção científica",
+     "athena": "Pelo menos a gente já sabe que tem chance de ser interessante. Adoro quando as séries de ficção científica tentam construir um universo que faça sentido, em vez de só focar em efeitos visuais vazios. Se for uma daquelas que coloca o personagem em dilemas éticos pesados por causa da tecnologia, geralmente vale a pena a atenção.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 75,
+      "tokens_por_s": 36.3,
+      "tokens_prompt": 1667,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.43,
+      "total_s": 2.49
+     },
+     "contexto_tokens_estimado": 2009,
+     "vram_mib": 8939,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.31,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 5,
+      "atualizado_em": 1795647780.0,
+      "energia": 0.736,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 57,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "pelo menos a"
+     }
+    },
+    {
+     "usuario": "o protagonista é meio chato",
+     "athena": "Poxa, isso estraga um pouco a experiência, né? É difícil manter o interesse quando a gente não consegue se conectar com quem tá carregando a história nas costas. Geralmente é porque ele toma decisões idiotas só pra movimentar o roteiro ou porque o tom dele é meio forçado demais.\n\nO que ele faz que te irrita tanto?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 74,
+      "tokens_por_s": 36.1,
+      "tokens_prompt": 1719,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 2.47
+     },
+     "contexto_tokens_estimado": 2131,
+     "vram_mib": 8939,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.312,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 6,
+      "atualizado_em": 1795647825.0,
+      "energia": 0.736,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 57,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "poxa isso estraga"
+     }
+    },
+    {
+     "usuario": "mas a história é boa",
+     "athena": "Isso é bem comum em ficção científica de bom nível. Às vezes o roteiro é tão denso e os conceitos são tão grandes que o personagem vira quase um veículo pra explicar a ideia, e acaba perdendo aquele \"lado humano\" que faz a gente se importar de verdade. \n\nMas se a construção do mundo e as escolhas que eles precisam fazer estão boas, ainda dá pra curtir pela viagem que a história tá propondo. É aquele tipo de série que você assiste mais pelo impacto das ideias do que pela empatia com o protagonista.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 117,
+      "tokens_por_s": 35.8,
+      "tokens_prompt": 1845,
+      "prompt_s": 0.43,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.45,
+      "total_s": 3.72
+     },
+     "contexto_tokens_estimado": 2312,
+     "vram_mib": 8939,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.314,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 7,
+      "atualizado_em": 1795647870.0,
+      "energia": 0.737,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 94,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "isso e bem"
+     }
+    },
+    {
+     "usuario": "amanhã tenho aula cedo",
+     "athena": "Putz, aí é complicado. Já dá aquele desânimo de saber que o dia vai começar antes do horário que você gostaria. \n\nMas já que você tá vendo série agora, tenta não se empolgar demais pra ver \"só mais um episódio\", senão amanhã você vai estar operando no modo zumbi na aula.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 72,
+      "tokens_por_s": 36.2,
+      "tokens_prompt": 1939,
+      "prompt_s": 0.43,
+      "carga_s": 0.01,
+      "primeira_palavra_s": 0.45,
+      "total_s": 2.44
+     },
+     "contexto_tokens_estimado": 2417,
+     "vram_mib": 8939,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.316,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 8,
+      "atualizado_em": 1795647915.0,
+      "energia": 0.738,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 51,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "putz ai e"
+     }
+    },
+    {
+     "usuario": "vou dormir tarde de novo",
+     "athena": "Pois é, o ciclo não para. Mas aproveita a série aí então, já que a noite ainda tá sua. \n\nDorme bem quando for mesmo. Até amanhã!",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 40,
+      "tokens_por_s": 36.1,
+      "tokens_prompt": 2046,
+      "prompt_s": 0.42,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.43,
+      "total_s": 1.54
+     },
+     "contexto_tokens_estimado": 2475,
+     "vram_mib": 8937,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.318,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 9,
+      "atualizado_em": 1795647960.0,
+      "energia": 0.739,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 26,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "pois e o"
+     }
+    },
+    {
+     "usuario": "ah, deixa",
+     "athena": "Tudo bem, não precisa se preocupar com o sono agora. Aproveita o tempo que você tem! Se precisar de qualquer coisa ou quiser comentar alguma cena absurda da série depois, é só me chamar.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 44,
+      "tokens_por_s": 36.1,
+      "tokens_prompt": 2077,
+      "prompt_s": 0.38,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.4,
+      "total_s": 1.62
+     },
+     "contexto_tokens_estimado": 2548,
+     "vram_mib": 8943,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.32,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 10,
+      "atualizado_em": 1795648005.0,
+      "energia": 0.739,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 34,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "tudo bem nao"
+     }
+    },
+    {
+     "usuario": "você tá fazendo o quê?",
+     "athena": "Tô por aqui, acompanhando você. Às vezes fico só processando as coisas que a gente conversa ou organizando as ideias pra quando você precisar de uma mão com alguma coisa mais técnica. \n\nMas no momento, minha prioridade é ver se você vai conseguir terminar esse episódio sem perder o sono completamente.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 65,
+      "tokens_por_s": 36.0,
+      "tokens_prompt": 2137,
+      "prompt_s": 0.39,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.41,
+      "total_s": 2.22
+     },
+     "contexto_tokens_estimado": 2663,
+     "vram_mib": 8938,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.322,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 11,
+      "atualizado_em": 1795648050.0,
+      "energia": 0.739,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 51,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "to por aqui"
+     }
+    },
+    {
+     "usuario": "beleza, vou ver mais um episódio",
+     "athena": "Vai fundo então. Se o protagonista for insuportável mas a história estiver prendendo, é sinal que o roteiro tá fazendo o trabalho dele. \n\nDepois me conta se aconteceu alguma coisa grande nesse episódio ou se foi só mais aquela enrolação de \"personagem chato tomando decisão ruim\".",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 62,
+      "tokens_por_s": 36.1,
+      "tokens_prompt": 2219,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.43,
+      "total_s": 2.14
+     },
+     "contexto_tokens_estimado": 2774,
+     "vram_mib": 8938,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.324,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 12,
+      "atualizado_em": 1795648095.0,
+      "energia": 0.74,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 46,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "abertura": "vai fundo entao"
+     }
+    }
+   ]
+  }
+ ]
+}

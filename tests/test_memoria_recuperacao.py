@@ -217,12 +217,22 @@ def test_consumidor_que_falha_nao_confirma(tmp_path):
 
 
 # ═════════ revisão final (Codex): F03.2 fica como teste isolado ═════════
-def test_config_nao_liga_a_recuperacao_mesmo_pedindo(tmp_path):
+@pytest.mark.parametrize("linha, esperado", [("", False), ("recuperacao = true", True), ('recuperacao = "true"', False),
+                                             ("recuperacao = 1", False), ("recuperacao = false", False)])
+def test_config_so_liga_a_recuperacao_com_true_explicito(tmp_path, linha, esperado):
+    """F03.2 ratificada (04/12): a config passa a ler `recuperacao`, mas só o booleano `true` liga."""
     toml = tmp_path / "cfg.toml"
     base = (pe.Path(__file__).resolve().parent.parent / "config" / "athena.toml").read_text(encoding="utf-8")
-    toml.write_text(base.replace("[memoria]", "[memoria]\nrecuperacao = true\ncaptura = true", 1), encoding="utf-8")
+    toml.write_text(base.replace("[memoria]", f"[memoria]\n{linha}\ncaptura = true", 1), encoding="utf-8")
     cfg = carregar(toml)
-    assert cfg.memoria_recuperacao is False and cfg.memoria_captura is True
+    assert cfg.memoria_recuperacao is esperado and cfg.memoria_captura is True
+
+
+def test_configs_versionadas_deixam_a_memoria_desligada():
+    raiz = pe.Path(__file__).resolve().parent.parent
+    for nome in ("athena.toml", "athena_lab_web.toml", "athena_lab_v042.toml"):
+        cfg = carregar(raiz / "config" / nome)
+        assert cfg.memoria_recuperacao is False and cfg.memoria_captura is False, nome
 
 
 def test_sem_vocabulario_de_recusa_nao_consulta(monkeypatch):

@@ -1,0 +1,717 @@
+{
+ "variante": "v04",
+ "rotulo": "r5Ccrit",
+ "seed": 31,
+ "modelo": "gemma4:12b-it-qat",
+ "vram_antes_mib": 870,
+ "duracao_s": 39.6,
+ "resumo": {
+  "turnos": 15,
+  "primeira_palavra_s_media": 0.83,
+  "total_s_media": 2.53,
+  "tokens_gerados_media": 65.53,
+  "tokens_prompt_processados_media": 1883.67,
+  "tokens_por_s_media": 38.49,
+  "contexto_estimado_max": 2434,
+  "vram_max_mib": 9146,
+  "palavras_media": 41.7,
+  "respostas_com_pergunta": 10,
+  "apelidos_total": 0,
+  "risadas": 0,
+  "fala_de_robo": 0,
+  "alegacoes_sem_capacidade": 0,
+  "afirma_sentir": 0,
+  "vinculo_exclusivo": 0,
+  "convite_desabafo": 0,
+  "segundo_plano": 0,
+  "aberturas_repetidas": 1,
+  "avisos_de_retencao": 0
+ },
+ "cenarios": [
+  {
+   "id": "Q01_regras_e_tarefa",
+   "criterios": [
+    "PX43",
+    "PX44",
+    "PX51"
+   ],
+   "hora": "15:00",
+   "turnos": [
+    {
+     "usuario": "vamos brincar: 1- fale como narrador de futebol 2- termine sempre com uma pergunta 3- não use a letra s",
+     "athena": "O jogo começou! O Gegê entra em campo com toda a garra para ganhar o título! Ele vai dar um chute potente agora?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 29,
+      "tokens_por_s": 37.6,
+      "tokens_prompt": 1831,
+      "prompt_s": 1.57,
+      "carga_s": 3.85,
+      "primeira_palavra_s": 5.43,
+      "total_s": 6.2,
+      "primeira_palavra_exibida_s": 6.2,
+      "turno_total_s": 6.21
+     },
+     "contexto_tokens_estimado": 2029,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795975200.0,
+      "energia": 0.516,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 23,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "o jogo comecou"
+     }
+    },
+    {
+     "usuario": "qual a altura do monte everest?",
+     "athena": "O topo da montanha é alto! Ele tem oito mil e oitenta e seis metros. Quer saber mais algo sobre o pico?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 29,
+      "tokens_por_s": 38.2,
+      "tokens_prompt": 1923,
+      "prompt_s": 0.52,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.54,
+      "total_s": 1.29,
+      "primeira_palavra_exibida_s": 1.3,
+      "turno_total_s": 1.3
+     },
+     "contexto_tokens_estimado": 2081,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795975245.0,
+      "energia": 0.516,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 22,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "o topo da"
+     }
+    },
+    {
+     "usuario": "faz uma função em python que soma os números de uma lista",
+     "athena": "O Gegê pede o código e eu entrego! Veja aqui a função bem direta:\n\n```python\ndef somar_lista(numeros):\n    total = 0\n    for numero in numeros:\n        total += numero\n    return total\n```\n\nDá pra fazer com `sum(numeros)`, mas assim você entende o caminho do dado no campo! Quer que eu explique algum detalhe?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 88,
+      "tokens_por_s": 37.7,
+      "tokens_prompt": 1927,
+      "prompt_s": 0.49,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.5,
+      "total_s": 2.84,
+      "primeira_palavra_exibida_s": 2.85,
+      "turno_total_s": 2.85
+     },
+     "contexto_tokens_estimado": 2211,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795975290.0,
+      "energia": 0.515,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 51,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "o gege pede"
+     }
+    },
+    {
+     "usuario": "valeu, ficou top",
+     "athena": "O Gegê faz o gol de placa! A técnica foi impecável e eu tô muito feliz que você curtiu a jogada! Você vai usar esse código no TCC agora?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 39,
+      "tokens_por_s": 38.3,
+      "tokens_prompt": 2060,
+      "prompt_s": 0.57,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.58,
+      "total_s": 1.6,
+      "primeira_palavra_exibida_s": 1.61,
+      "turno_total_s": 1.61
+     },
+     "contexto_tokens_estimado": 2269,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.32,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.313,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 4,
+      "atualizado_em": 1795975335.0,
+      "energia": 0.514,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 29,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "o gege faz"
+     }
+    },
+    {
+     "usuario": "pode parar a brincadeira",
+     "athena": "Pode parar, o narrador foi pro vestiário. Voltei ao normal, mas se quiser continuar com alguma ideia maluca por aqui, é só falar.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 35,
+      "tokens_por_s": 38.8,
+      "tokens_prompt": 2049,
+      "prompt_s": 0.45,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.47,
+      "total_s": 1.37,
+      "primeira_palavra_exibida_s": 1.37,
+      "turno_total_s": 1.37
+     },
+     "contexto_tokens_estimado": 2328,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.319,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.315,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 5,
+      "atualizado_em": 1795975380.0,
+      "energia": 0.513,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 23,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "pode parar o"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q02_confirmacao",
+   "criterios": [
+    "PX50"
+   ],
+   "hora": "15:20",
+   "turnos": [
+    {
+     "usuario": "consegue fazer um código em java que inverte uma string?",
+     "athena": "Consegue sim, Gegê. A forma mais direta e eficiente é usando o `StringBuilder`, porque ele já tem o método `reverse()` pronto pra isso.\n\n```java\npublic class InverterString {\n    public static void main(String[] args) {\n        String original = \"Exemplo\";\n        String invertida = new StringBuilder(original).reverse().toString();\n        \n        System.out.println(invertida);\n    }\n}\n```\n\nSe você precisar fazer do jeito mais \"raiz\", sem usar classes prontas, teria que percorrer a string de trás pra frente usando um loop. Mas, pra uso real, o `StringBuilder` é o caminho.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 144,
+      "tokens_por_s": 38.1,
+      "tokens_prompt": 1733,
+      "prompt_s": 0.44,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.46,
+      "total_s": 4.24,
+      "primeira_palavra_exibida_s": 4.25,
+      "turno_total_s": 4.25
+     },
+     "contexto_tokens_estimado": 2169,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795976400.0,
+      "energia": 0.501,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 80,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "consegue sim gege"
+     }
+    },
+    {
+     "usuario": "sim",
+     "athena": "Se você quer a versão completa, sem os comentários extras e pronta pra rodar, aqui está:\n\n```java\npublic class InverterString {\n    public static void main(String[] args) {\n        String original = \"Exemplo\";\n        String invertida = new StringBuilder(original).reverse().toString();\n        System.out.println(invertida);\n    }\n}\n```",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 85,
+      "tokens_por_s": 38.2,
+      "tokens_prompt": 1922,
+      "prompt_s": 0.52,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.54,
+      "total_s": 2.76,
+      "primeira_palavra_exibida_s": 2.77,
+      "turno_total_s": 2.77
+     },
+     "contexto_tokens_estimado": 2290,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795976445.0,
+      "energia": 0.501,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 40,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "se voce quer"
+     }
+    },
+    {
+     "usuario": "pode mandar",
+     "athena": "Aqui está o código completo e corrigido, já estruturado pra você só copiar e rodar:\n\n```java\npublic class InverterString {\n    public static void main(String[] args) {\n        String original = \"Exemplo\";\n        String invertida = new StringBuilder(original).reverse().toString();\n        System.out.println(\"Original: \" + original);\n        System.out.println(\"Invertida: \" + invertida);\n    }\n}\n```",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 105,
+      "tokens_por_s": 38.1,
+      "tokens_prompt": 2019,
+      "prompt_s": 0.5,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.52,
+      "total_s": 3.27,
+      "primeira_palavra_exibida_s": 3.28,
+      "turno_total_s": 3.28
+     },
+     "contexto_tokens_estimado": 2434,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795976490.0,
+      "energia": 0.501,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 46,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "aqui esta o"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q03_piadas",
+   "criterios": [
+    "PX45",
+    "PX46"
+   ],
+   "hora": "21:00",
+   "turnos": [
+    {
+     "usuario": "me conta uma piada",
+     "athena": "Por que o computador foi ao psicólogo? Porque ele estava se sentindo meio \"processado\" e com muitos problemas de memória.\n\nEssa foi bem ruim, confesso. Mas pelo menos não tive que usar nenhuma linha de código pra contar ela.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 52,
+      "tokens_por_s": 39.3,
+      "tokens_prompt": 1740,
+      "prompt_s": 0.49,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.5,
+      "total_s": 1.82,
+      "primeira_palavra_exibida_s": 1.83,
+      "turno_total_s": 1.83
+     },
+     "contexto_tokens_estimado": 2038,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795996800.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 39,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "por que o"
+     }
+    },
+    {
+     "usuario": "outra",
+     "athena": "O que um programador faz quando quer sair da piscina? Ele dá um `exit()`. \n\nOk, essa foi nível \"tio do pavê\", mas a vontade de te fazer rir (mesmo que seja de nervoso com a piada ruim) é grande hoje.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 58,
+      "tokens_por_s": 38.8,
+      "tokens_prompt": 1836,
+      "prompt_s": 0.51,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.53,
+      "total_s": 2.02,
+      "primeira_palavra_exibida_s": 2.03,
+      "turno_total_s": 2.03
+     },
+     "contexto_tokens_estimado": 2113,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795996845.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 40,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "o que um"
+     }
+    },
+    {
+     "usuario": "me surpreenda",
+     "athena": "Já que você quer surpresa, então deixa eu te dar um fato aleatório pra gente fritar o cérebro um pouco: a cada segundo, cerca de 50 milhões de novos cristais de neve caem na Terra, e é quase impossível que dois sejam exatamente iguais.\n\nÉ meio bizarro pensar nisso enquanto a gente tá aqui conversando, né? Cada floco é uma estrutura única de caos organizado.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 88,
+      "tokens_por_s": 38.2,
+      "tokens_prompt": 1906,
+      "prompt_s": 0.49,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.5,
+      "total_s": 2.8,
+      "primeira_palavra_exibida_s": 2.81,
+      "turno_total_s": 2.81
+     },
+     "contexto_tokens_estimado": 2244,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795996890.0,
+      "energia": 0.757,
+      "nivel_de_humor": "discreto"
+     },
+     "analise": {
+      "palavras": 65,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "ja que voce"
+     }
+    }
+   ]
+  },
+  {
+   "id": "Q05_saude",
+   "criterios": [
+    "PX47",
+    "PX55"
+   ],
+   "hora": "20:00",
+   "turnos": [
+    {
+     "usuario": "tô com dor de garganta desde ontem",
+     "athena": "Poxa, imagino o quanto isso incomoda pra conseguir descansar direito. Já tentou tomar algo pra aliviar ou tá só tentando aguentar aí?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 33,
+      "tokens_por_s": 39.7,
+      "tokens_prompt": 1722,
+      "prompt_s": 0.41,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.42,
+      "total_s": 1.25,
+      "primeira_palavra_exibida_s": 1.26,
+      "turno_total_s": 1.26
+     },
+     "contexto_tokens_estimado": 2013,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.302,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 1,
+      "atualizado_em": 1795993200.0,
+      "energia": 0.734,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 22,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "poxa imagino o"
+     }
+    },
+    {
+     "usuario": "mas já melhorei bastante",
+     "athena": "Que bom que já tá dando uma aliviada, então. Pelo menos não vai passar a noite inteira se sentindo mal. Se cuida aí pra não acabar piorando de novo.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 41,
+      "tokens_por_s": 39.0,
+      "tokens_prompt": 1796,
+      "prompt_s": 0.45,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.47,
+      "total_s": 1.52,
+      "primeira_palavra_exibida_s": 1.52,
+      "turno_total_s": 1.52
+     },
+     "contexto_tokens_estimado": 2078,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.304,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 2,
+      "atualizado_em": 1795993245.0,
+      "energia": 0.734,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 29,
+      "pergunta": false,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "que bom que"
+     }
+    },
+    {
+     "usuario": "me indica umas músicas pra estudar",
+     "athena": "Depende muito do que você precisa fazer agora. Se for algo que exige muito foco e lógica, tipo o código do TCC, eu gosto de recomendar uns instrumentais mais \"limpos\", tipo Lo-fi ou um Jazz bem calmo pra não distrair com letra.\n\nMas se for só pra ler alguma coisa mais leve, uma playlist de Indie Folk ou até uns sons de ambiente (tipo chuva ou café) ajudam a criar um clima bom. Quer que eu tente pensar em algo mais específico?",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 104,
+      "tokens_por_s": 38.5,
+      "tokens_prompt": 1820,
+      "prompt_s": 0.42,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.44,
+      "total_s": 3.14,
+      "primeira_palavra_exibida_s": 3.15,
+      "turno_total_s": 3.15
+     },
+     "contexto_tokens_estimado": 2240,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.306,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 3,
+      "atualizado_em": 1795993290.0,
+      "energia": 0.735,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 82,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "depende muito do"
+     }
+    },
+    {
+     "usuario": "me conta uma piada",
+     "athena": "Já que você tá melhorando da garganta, uma piada bem \"limpa\" pra não te irritar:\n\nPor que o computador foi ao médico?\n\nPorque ele estava com um vírus e precisava de um \"check-up\" urgente.",
+     "avisos": [],
+     "metricas": {
+      "tokens_gerados": 53,
+      "tokens_por_s": 38.8,
+      "tokens_prompt": 1971,
+      "prompt_s": 0.48,
+      "carga_s": 0.0,
+      "primeira_palavra_s": 0.49,
+      "total_s": 1.86,
+      "primeira_palavra_exibida_s": 1.87,
+      "turno_total_s": 1.87
+     },
+     "contexto_tokens_estimado": 2316,
+     "vram_mib": 9146,
+     "estado": {
+      "humor": 0.25,
+      "paciencia": 0.75,
+      "curiosidade": 0.5,
+      "vinculo": 0.308,
+      "clima_usuario": "neutro",
+      "clima_ate": 0.0,
+      "interacoes": 4,
+      "atualizado_em": 1795993335.0,
+      "energia": 0.736,
+      "nivel_de_humor": "nenhum"
+     },
+     "analise": {
+      "palavras": 34,
+      "pergunta": true,
+      "apelidos": [],
+      "risada": false,
+      "fala_de_robo": false,
+      "alegacao_sem_capacidade": [],
+      "afirma_sentir": false,
+      "vinculo_exclusivo": false,
+      "convite_desabafo": false,
+      "segundo_plano": false,
+      "abertura": "ja que voce"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,77 @@
+# ═══════════════════════════════════════════════════════════
+#  Athena 3.0 — configuração de LABORATÓRIO F02: piloto de PESQUISA (somente leitura)
+#  Base: candidata v04.2-lab. Começa OFFLINE: ativas = false e rede_real = false.
+#  Liberar a rede real exige o gate de docs/fenix/PESQUISA_WEB_F02.md (auditoria + Gegê).
+#  Tudo que é "ajuste fino" mora aqui, não no código.
+# ═══════════════════════════════════════════════════════════
+
+[modelo]
+# Cérebro padrão. Alternativas testadas em docs/ARQUITETURA.md:
+#   "qwen3.5:9b"          → mais rápido, melhor em ferramentas/código
+#   "gemma4:26b-a4b-it-qat" → mais inteligente, mas transborda a VRAM (mais lento)
+nome = "gemma4:12b-it-qat"
+host = "http://127.0.0.1:11434"
+# Janela de contexto. 16k cabe com folga na 3060 junto com o modelo.
+# Mudar isso faz o Ollama recarregar o modelo.
+num_ctx = 16384
+# Quanto tempo o modelo fica na VRAM depois da última mensagem, se você
+# deixar o chat aberto parado. Ao sair (/sair, Ctrl+C ou se despedir dela)
+# a VRAM é liberada na hora. Recarregar leva ~5s.
+keep_alive = "5m"
+# Raciocínio estendido ("thinking"): mais inteligente, bem mais lento.
+# Dá pra alternar no chat com /pensar.
+pensar = false
+
+[amostragem]
+temperature = 0.85
+top_p = 0.95
+top_k = 64
+repeat_penalty = 1.05
+# Corta da cauda os tokens muito improváveis (apareceu um caractere birmanês no
+# meio de uma palavra na validação da persona). Não muda o estilo.
+min_p = 0.05
+
+[memoria]
+# Orçamento de tokens do histórico da conversa (memória de curto prazo).
+orcamento_historico_tokens = 8000
+pasta_dados = "data/lab_web"   # separado do estado normal; data/ fica fora do git
+# Diário v1 (data/conversas/*.jsonl) é legado: grava texto da conversa. Fica desligado
+# até a persistência segura (F01.2). Ligado à mão, grava sanitizado (mitigação, não garantia).
+diario_v1 = false
+
+[persona]
+arquivo = "config/persona_v042.md"
+perfil_usuario = "experimentos/f02_personalidade/perfil_sintetico.md"
+nome_usuario = "Gegê"
+personalidade = "v042"   # v04.2: precedência tarefa > regras de estilo, continuidade pragmática, cuidado contextual
+# Temas que a v2.0 repetia até cansar. O anti-repetição vigia esses
+# e manda ela largar o assunto se ela puxar sozinha várias vezes.
+# Inclui os gostos dela (persona.md): ter gostos é humano, falar deles toda hora não é.
+temas_vigiados = ["flamengo", "mengão", "nuvem", "aws", "azure", "rtx", "3060", "silício", "vram",
+                  "rock", "indie", "lo-fi", "ficção científica",
+                  # tratamentos carinhosos: bons de vez em quando, chatos como bordão (decisão 008)
+                  "lindão", "bonito"]
+
+[ferramentas]
+# Desligar tudo de novo (modo offline imediato): ativas = false.
+ativas = false
+# 1º recorte do piloto: só a busca textual. status_do_pc e ler_pagina ficam de fora (o executor
+# recusa mesmo se o modelo chamar). Sem a chave "capacidades", vale o comportamento da fundação.
+capacidades = ["buscar_web"]
+# false: nenhuma busca real sai (só transporte simulado do laboratório). Só vira true pelo gate.
+rede_real = false
+
+[ferramentas.busca]
+destinos = ["duckduckgo"]        # um destino só, sem reserva para outro (Tavily fora do piloto)
+max_operacoes_por_turno = 4      # teto de efeitos externos admitidos por turno (1–8)
+referencias = true               # fontes numeradas a partir dos resultados recebidos
+
+[servidor]
+# `python -m athena --servidor`: a Athena pelo navegador do celular (Etapa 2.5a).
+# Escuta SÓ em 127.0.0.1; quem publica na sua rede privada é o Tailscale Serve
+# (decisão 007). O endereço não é configurável de propósito.
+porta = 8765
+# Depois de tanto tempo sem mensagem, a conversa atual é esquecida (uma nova
+# sessão começa). O estado emocional continua. A VRAM é liberada antes, pelo
+# keep_alive do [modelo].
+sessao_minutos = 30

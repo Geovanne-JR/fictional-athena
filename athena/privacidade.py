@@ -491,9 +491,10 @@ class Vigencia:
     def ativa(self) -> bool:
         return self._ativa and time.monotonic() < self.expira
 
-    def iniciar_tentativa(self) -> bool:
+    def iniciar_tentativa(self, limite: int | None = None) -> bool:
+        """`limite` (piloto F02): teto de efeitos admitidos no turno, conferido sob a mesma trava."""
         with self._trava:
-            if not self.ativa:
+            if not self.ativa or (limite is not None and self.tentativas >= limite):
                 return False
             self.tentativas += 1
             self.em_andamento += 1
@@ -548,6 +549,26 @@ class DiarioDeEfeitos:
 
 
 @dataclass(frozen=True)
+class PoliticaTurno:
+    """Capacidades liberadas por configuração (piloto de pesquisa F02, laboratório). Vai junto com o
+    contexto do turno até as fronteiras de efeito: o executor confere a ferramenta; o portão confere
+    destino, tipo de efeito e teto. Não concede nada além do que o Privacy Core já permite.
+    Sem política (None), vale o comportamento da fundação."""
+    capacidades: frozenset[str] = frozenset()      # ferramentas que o executor aceita
+    efeitos: frozenset[str] = frozenset()          # tipos de efeito externo admitidos: busca | http | dns
+    destinos: frozenset[str] = frozenset()         # destinos de busca permitidos (sem reserva para outro)
+    hosts_dns: frozenset[str] = frozenset()        # únicos nomes que o portão resolve (transporte restrito)
+    max_operacoes: int | None = None               # teto de efeitos externos admitidos no turno
+    max_consulta: int = MAX_CONSULTA
+    rede_real: bool = False                        # False: só transporte simulado (laboratório)
+    referencias: bool = False                      # fontes numeradas a partir dos resultados recebidos
+    transporte_busca: object = field(default=None, repr=False, compare=False)  # simulação: f(consulta, categoria)
+
+    def permite_efeito(self, tipo: str) -> bool:
+        return tipo in self.efeitos
+
+
+@dataclass(frozen=True)
 class ContextoTurno:
     id: str
     registro: RegistroPrivacidade = field(repr=False)
@@ -559,6 +580,7 @@ class ContextoTurno:
     excluidos: frozenset[str] = field(default_factory=frozenset, repr=False)  # chaves excluídas explicitamente
     excluidos_palavras: str = field(default="", repr=False)                    # " palavras excluídas "
     efeitos: DiarioDeEfeitos | None = field(default=None, repr=False, compare=False)
+    politica: PoliticaTurno | None = field(default=None, repr=False, compare=False)  # None = fundação
 
     def para_operacao(self) -> ContextoTurno:
         """Mesmo turno (mesma vigência, permissões e id), com diário de efeitos próprio."""
@@ -604,21 +626,27 @@ class ContextoTurno:
         return tuple(p.url for p in self.permissoes if p.escopo == "url" and self.vigente)
 
 
-def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None) -> ContextoTurno:
-    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo)
+def contexto_fechado(motivo: str, registro: RegistroPrivacidade | None = None,
+                     politica: PoliticaTurno | None = None) -> ContextoTurno:
+    # A política continua no contexto fechado: fechar nunca pode AMPLIAR as capacidades.
+    return ContextoTurno(secrets.token_hex(4), registro or RegistroPrivacidade(), (), (motivo,), False, motivo,
+                         politica=politica)
 
 
-def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTurno:
+def abrir_turno(texto: str, registro: RegistroPrivacidade | None,
+                politica: PoliticaTurno | None = None) -> ContextoTurno:
     """Contexto imutável do turno. Qualquer falha devolve contexto FECHADO."""
+    if politica is not None and not isinstance(politica, PoliticaTurno):
+        return contexto_fechado("politica_invalida", None, PoliticaTurno())  # política ilegível: nada liberado
     if not isinstance(registro, RegistroPrivacidade):
-        return contexto_fechado("registro_indisponivel")
+        return contexto_fechado("registro_indisponivel", None, politica)
     try:
         registro = registro.aprender(texto)
         analise = lexico.analisar(texto)
         impedimentos: list[str] = []
         if not analise.disponivel:
             # R56: sem vocabulário obrigatório, a conversa local segue, mas nada sai neste turno.
-            return contexto_fechado("lexico_indisponivel", registro)
+            return contexto_fechado("lexico_indisponivel", registro, politica)
         if not analise.completa:
             impedimentos.append("mensagem_longa_demais")
         excl = roteador.exclusoes(analise)
@@ -646,9 +674,10 @@ def abrir_turno(texto: str, registro: RegistroPrivacidade | None) -> ContextoTur
             permissoes, impedimentos = [], [*impedimentos, "exclusao_indeterminada"]
         return ContextoTurno(secrets.token_hex(4), registro, tuple(permissoes), tuple(sorted(set(impedimentos))),
                              excluidos=frozenset(excluidos),
-                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "")
+                             excluidos_palavras=f" {' | '.join(palavras_excluidas)} " if palavras_excluidas else "",
+                             politica=politica)
     except Exception:  # noqa: BLE001 — qualquer falha aqui fecha, nunca abre
-        return contexto_fechado("classificacao_falhou", registro)
+        return contexto_fechado("classificacao_falhou", registro, politica)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -1061,3 +1090,65 @@ def decidir_manutencao(texto: object, ctx: object) -> DecisaoManutencao:
         return DecisaoManutencao(True, tipo, True, alvo, novo, "ok")
     except Exception:  # noqa: BLE001
         return DecisaoManutencao(True, tipo, motivo="classificacao_falhou")
+
+
+# ─────────────────────────────────────────────────────────────
+#  8. Consulta explícita à memória (F03.4): Recall (listar) e Explain (de onde veio)
+# ─────────────────────────────────────────────────────────────
+_FIM_CONSULTA = r"\s*[?.!]*\s*$"
+_LISTAR = re.compile(_PREFIXO_MANUTENCAO + r"(?:"
+                     r"(?:o\s+)?que\s+(?:voce|vc)\s+(?:anotou|tem\s+anotado|guardou|sabe|lembra)\s+(?:sobre|de)\s+mim"
+                     r"|(?:o\s+)?que\s+(?:tem|ha)\s+(?:anotado|na\s+(?:sua\s+)?memoria)\s+sobre\s+mim"
+                     r"|quais\s+sao\s+(?:as\s+)?minhas\s+anotacoes"
+                     r"|(?:me\s+)?(?:lista|liste|mostra|mostre)\s+(?:pra\s+mim\s+)?(?:as\s+)?minhas\s+anotacoes"
+                     r")" + _FIM_CONSULTA)
+# Explain só com a ANOTAÇÃO citada: "de onde você tirou que X?" é pergunta natural sobre o que o modelo disse e
+# segue para a conversa (revisão Codex F03.4). Abertura reconhecida = turno local, mesmo se o resto não casar.
+_ABRE_EXPLICAR = (_PREFIXO_MANUTENCAO + r"(?:(?:de\s+onde\s+veio\s+a|qual\s+(?:e\s+)?a\s+origem\s+da)\s+anotacao"
+                  r"|(?:me\s+)?(?:explica|explique)\s+(?:a\s+)?origem\s+da\s+anotacao"
+                  r"|por\s*que\s+(?:voce|vc)\s+anotou)")
+_ABERTURA_EXPLICAR = re.compile(_ABRE_EXPLICAR, re.S)
+_EXPLICAR = re.compile(_ABRE_EXPLICAR + r"\s*(?::\s*|de\s+que\s+|que\s+)(?P<alvo>.+?)" + _FIM_CONSULTA, re.S)
+_IMPEDE_CONSULTA = _IMPEDE_MANUTENCAO - {lexico.TipoEvidencia.NEGACAO}   # "não" pode estar no fato citado
+
+
+@dataclass(frozen=True)
+class DecisaoConsulta:
+    pedido: bool
+    tipo: str = ""                                # "listar" | "explicar"
+    permitido: bool = False
+    alvo: str = field(default="", repr=False)     # explicar: fato como ele escreveu (casamento EXATO no armazém)
+    motivo: str = ""
+
+
+def decidir_consulta_memoria(texto: object, ctx: object) -> DecisaoConsulta:
+    """Pedido explícito de VER a memória: listar as anotações ou explicar a origem de UMA (alvo exato).
+    Gramática da mensagem INTEIRA (lista positiva); aqui a pergunta é o próprio pedido. Recusa contexto
+    fechado, léxico indisponível, hipótese, condição, citação, proibição e alvo inválido. Pedido reconhecido
+    (mesmo recusado) é respondido pelo núcleo: nunca cai no fluxo do modelo. Erro fecha."""
+    if not isinstance(texto, str):
+        return DecisaoConsulta(False, motivo="sem_pedido")
+    dobrado = lexico.dobrar(texto).lower().strip()
+    m, tipo = _LISTAR.match(dobrado), "listar"
+    if not m:
+        m, tipo = _EXPLICAR.match(dobrado), "explicar"
+    if not m:
+        if _ABERTURA_EXPLICAR.match(dobrado):  # abriu um Explain e o resto não casou: local, nunca ao modelo
+            return DecisaoConsulta(True, "explicar", motivo="consulta_malformada")
+        return DecisaoConsulta(False, motivo="sem_pedido")
+    try:
+        if not isinstance(ctx, ContextoTurno) or not ctx.vigente:
+            return DecisaoConsulta(True, tipo, motivo="sem_contexto")
+        analise = lexico.analisar(texto)
+        if not analise.disponivel:
+            return DecisaoConsulta(True, tipo, motivo="classificacao_falhou")
+        if any(e.tipo in _IMPEDE_CONSULTA for e in analise.evidencias):
+            return DecisaoConsulta(True, tipo, motivo="mensagem_condicional")
+        if tipo == "listar":
+            return DecisaoConsulta(True, tipo, True, motivo="ok")
+        alvo = texto.strip()[m.start("alvo"):m.end("alvo")].strip()
+        if not alvo or len(alvo) > MAX_FATO:
+            return DecisaoConsulta(True, tipo, motivo="alvo_invalido")
+        return DecisaoConsulta(True, tipo, True, alvo, "ok")
+    except Exception:  # noqa: BLE001
+        return DecisaoConsulta(True, tipo, motivo="classificacao_falhou")

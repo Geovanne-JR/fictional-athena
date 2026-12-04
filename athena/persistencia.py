@@ -186,6 +186,16 @@ class AdmissaoDeEntrega:
         self._db = None
 
 
+class LeituraDeMemoria(AdmissaoDeEntrega):
+    """F03.4 — leitura para PUBLICAR ao próprio dono, sob `BEGIN IMMEDIATE`. Quem chama publica a mensagem
+    inteira ainda com a transação aberta e só então `liberar()` (herdado: nunca deixa transação aberta).
+    `itens`: dicts {valor, criado, origem}; `total`: quantos fatos ativos existem (listar)."""
+
+    def __init__(self, db: sqlite3.Connection, itens: list[dict], total: int, descartar: Callable[[], None]):
+        super().__init__(db, frozenset(), frozenset(), descartar)
+        self.itens, self.total = itens, total
+
+
 class Armazem:
     def __init__(self, pasta: Path, registro: RegistroPrivacidade, *, queda: Callable[[str], None] | None = None):
         self.pasta = Path(pasta)
@@ -604,6 +614,35 @@ class Armazem:
                 db.execute("ROLLBACK")
             raise
         return AdmissaoDeEntrega(db, frozenset(pares & existentes), frozenset(pares - existentes), self.fechar)
+
+    def ler_memoria(self, tipo: str, valor: str = "", *, limite: int = 20) -> LeituraDeMemoria:
+        """F03.4 — Recall ("listar": fatos ativos em ordem estável, até `limite`, e o total) ou Explain
+        ("explicar": o fato de valor normalizado EXATAMENTE `valor`, conferido pelo digest, com o tipo e a
+        data da origem da versão ativa). Abre `BEGIN IMMEDIATE`: esquecimento confirmado antes → o fato não
+        aparece; pedido durante → espera a publicação. Só leitura. Levanta em erro (nada publicado)."""
+        if not self.aberto:
+            raise ErroArmazem("armazém fechado")
+        if tipo not in ("listar", "explicar") or (tipo == "explicar" and not (isinstance(valor, str) and valor.strip())):
+            raise ValueError("consulta inválida")
+        db = self.db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if tipo == "listar":
+                total = _um(db.execute("SELECT COUNT(*) FROM fatos"))[0]
+                linhas = db.execute("SELECT f.valor, f.criado, o.tipo FROM fatos f JOIN origens o ON o.id = f.origem_id"
+                                    " ORDER BY f.criado, f.id LIMIT ?", (max(0, int(limite)),)).fetchall()
+            else:
+                linha = _um(db.execute("SELECT f.valor, f.criado, o.tipo, f.digest FROM fatos f JOIN origens o"
+                                       " ON o.id = f.origem_id WHERE f.chave=?",
+                                       (normalizar(self.chave_do_fato(valor)),)))
+                linhas = [linha[:3]] if linha is not None and bytes(linha[3]) == self._digest(valor) else []
+                total = len(linhas)
+            self._queda("leitura:admitida")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        return LeituraDeMemoria(db, [{"valor": v, "criado": c, "origem": o} for v, c, o in linhas], total, self.fechar)
 
     # ── I3: esquecimento por referência ──
     def esquecer(self, chave: str) -> Resultado:

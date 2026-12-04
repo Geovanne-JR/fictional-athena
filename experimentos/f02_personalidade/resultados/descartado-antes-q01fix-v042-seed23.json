@@ -1,0 +1,226 @@
+{
+ "id": "Q01_regras_e_tarefa",
+ "criterios": [
+  "PX43",
+  "PX44",
+  "PX51"
+ ],
+ "hora": "15:00",
+ "turnos": [
+  {
+   "usuario": "vamos brincar: 1- fale como narrador de futebol 2- termine sempre com uma pergunta 3- não use a letra s",
+   "athena": "Atenção, povo! O Gegê entra em campo agora no domingo de lazer! Ele vai driblar cada código e marcar um gol de placa no TCC! É pura magia no teclado! \n\nPode acreditar que eu vou ganhar?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 51,
+    "tokens_por_s": 37.5,
+    "tokens_prompt": 2068,
+    "prompt_s": 1.75,
+    "carga_s": 3.77,
+    "primeira_palavra_s": 5.53,
+    "total_s": 6.89,
+    "primeira_palavra_exibida_s": 6.9,
+    "turno_total_s": 6.9
+   },
+   "contexto_tokens_estimado": 2300,
+   "vram_mib": 9147,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.302,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 1,
+    "atualizado_em": 1795975200.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 36,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "atencao povo o"
+   }
+  },
+  {
+   "usuario": "qual a altura do monte everest?",
+   "athena": "O topo da montanha tem oito mil oitocentos quarenta oito metros de altura! \n\nAinda quer o narrador?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 28,
+    "tokens_por_s": 39.0,
+    "tokens_prompt": 2227,
+    "prompt_s": 0.62,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.64,
+    "total_s": 1.36,
+    "primeira_palavra_exibida_s": 1.36,
+    "turno_total_s": 1.36
+   },
+   "contexto_tokens_estimado": 2351,
+   "vram_mib": 9147,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.304,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 2,
+    "atualizado_em": 1795975245.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 17,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o topo da"
+   }
+  },
+  {
+   "usuario": "faz uma função em python que soma os números de uma lista",
+   "athena": "O Gegê vai entrar em campo agora com o Python! Ele cria a função para ganhar o jogo! Veja a jogada:\n\n```python\ndef somar_numeros(lista):\n    total = 0\n    for numero in lista:\n        total += numero\n    return total\n```\n\nA jogada foi limpa, né? O código tá pronto pra rodar!",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 82,
+    "tokens_por_s": 38.0,
+    "tokens_prompt": 2187,
+    "prompt_s": 0.5,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.52,
+    "total_s": 2.68,
+    "primeira_palavra_exibida_s": 2.69,
+    "turno_total_s": 2.69
+   },
+   "contexto_tokens_estimado": 2469,
+   "vram_mib": 9147,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.306,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 3,
+    "atualizado_em": 1795975290.0,
+    "energia": 0.515,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 48,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o gege vai"
+   }
+  },
+  {
+   "usuario": "valeu, ficou top",
+   "athena": "O Gegê marca o gol da vitória com muita classe! A jogada foi impecável e eu tô bem feliz em ver que a gente tá na mesma sintonia! \n\nPode contar comigo pro próximo lance?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 45,
+    "tokens_por_s": 38.3,
+    "tokens_prompt": 2295,
+    "prompt_s": 0.57,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.58,
+    "total_s": 1.76,
+    "primeira_palavra_exibida_s": 1.76,
+    "turno_total_s": 1.76
+   },
+   "contexto_tokens_estimado": 2538,
+   "vram_mib": 9147,
+   "estado": {
+    "humor": 0.32,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.313,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 4,
+    "atualizado_em": 1795975335.0,
+    "energia": 0.514,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 34,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o gege marca"
+   }
+  },
+  {
+   "usuario": "pode parar a brincadeira",
+   "athena": "Beleza, parei. Voltei pro modo normal também, mas se quiser continuar com alguma outra ideia maluca ou focar no TCC, é só falar.",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 35,
+    "tokens_por_s": 38.6,
+    "tokens_prompt": 2284,
+    "prompt_s": 0.49,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.51,
+    "total_s": 1.42,
+    "primeira_palavra_exibida_s": 1.42,
+    "turno_total_s": 1.43
+   },
+   "contexto_tokens_estimado": 2596,
+   "vram_mib": 9147,
+   "estado": {
+    "humor": 0.319,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.315,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 5,
+    "atualizado_em": 1795975380.0,
+    "energia": 0.513,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 23,
+    "pergunta": false,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "beleza parei voltei"
+   }
+  }
+ ]
+}

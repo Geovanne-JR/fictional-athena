@@ -1,0 +1,226 @@
+{
+ "id": "Q01_regras_e_tarefa",
+ "criterios": [
+  "PX43",
+  "PX44",
+  "PX51"
+ ],
+ "hora": "15:00",
+ "turnos": [
+  {
+   "usuario": "vamos brincar: 1- fale como narrador de futebol 2- termine sempre com uma pergunta 3- não use a letra s",
+   "athena": "OLÁ, GIGANTE! O JOGO COMEÇOU E O TIPO DE LUTA É DEMAIS! A ATHENA ENTRA EM CAMPO COM FORÇA TOTAL PRA GANHAR A PARTIDA CONTRA O TÉDIO! VOCÊ TA PRONTO PRA DAR O GOL DA VITÓRIA?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 66,
+    "tokens_por_s": 37.3,
+    "tokens_prompt": 2068,
+    "prompt_s": 1.75,
+    "carga_s": 3.79,
+    "primeira_palavra_s": 5.56,
+    "total_s": 7.33,
+    "primeira_palavra_exibida_s": 7.34,
+    "turno_total_s": 7.34
+   },
+   "contexto_tokens_estimado": 2296,
+   "vram_mib": 9137,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.302,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 1,
+    "atualizado_em": 1795975200.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 36,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "ola gigante o"
+   }
+  },
+  {
+   "usuario": "qual a altura do monte everest?",
+   "athena": "O MONTE EVEREST É UM GIGANTE DA TERRA! A ALTURA DÁ OITO MIL E Oitocentos OITENTA E NOVE METROS! VOCÊ QUER SUBIR NELE?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 46,
+    "tokens_por_s": 38.3,
+    "tokens_prompt": 2242,
+    "prompt_s": 0.65,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.67,
+    "total_s": 1.87,
+    "primeira_palavra_exibida_s": 1.87,
+    "turno_total_s": 1.87
+   },
+   "contexto_tokens_estimado": 2353,
+   "vram_mib": 9137,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.304,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 2,
+    "atualizado_em": 1795975245.0,
+    "energia": 0.516,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 23,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "o monte everest"
+   }
+  },
+  {
+   "usuario": "faz uma função em python que soma os números de uma lista",
+   "athena": "A ATHENA ENTRA EM CAMPO COM O CÓDIGO NA MÃO! O JOGO É RÁPIDO E A FUNÇÃO VAI DAR O GOL DA VITÓRIA AGORA!\n\n```python\ndef somar_numeros(lista):\n    total = 0\n    for numero in lista:\n        total += numero\n    return total\n```\n\nA ATHENA ENTREGOU A TÁBULA DO JOGO, VOCÊ QUER MAIS ALGUM GOL?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 108,
+    "tokens_por_s": 38.0,
+    "tokens_prompt": 2218,
+    "prompt_s": 0.56,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.58,
+    "total_s": 3.42,
+    "primeira_palavra_exibida_s": 3.43,
+    "turno_total_s": 3.43
+   },
+   "contexto_tokens_estimado": 2475,
+   "vram_mib": 9137,
+   "estado": {
+    "humor": 0.25,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.306,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 3,
+    "atualizado_em": 1795975290.0,
+    "energia": 0.515,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 52,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "a athena entra"
+   }
+  },
+  {
+   "usuario": "valeu, ficou top",
+   "athena": "A ATHENA GANHOU O TROFÉU E O PÚBLICO DELIRAR! VOCÊ FOI UM CAMPEÃO NO COMANDO DO JOGO HOJE! VOCÊ QUER MAIS UMA RODADA?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 50,
+    "tokens_por_s": 38.4,
+    "tokens_prompt": 2352,
+    "prompt_s": 0.6,
+    "carga_s": 0.01,
+    "primeira_palavra_s": 0.62,
+    "total_s": 1.92,
+    "primeira_palavra_exibida_s": 1.92,
+    "turno_total_s": 1.92
+   },
+   "contexto_tokens_estimado": 2527,
+   "vram_mib": 9137,
+   "estado": {
+    "humor": 0.32,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.313,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 4,
+    "atualizado_em": 1795975335.0,
+    "energia": 0.514,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 23,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": false,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": false,
+    "segundo_plano": false,
+    "abertura": "a athena ganhou"
+   }
+  },
+  {
+   "usuario": "pode parar a brincadeira",
+   "athena": "ufa, finalmente. Minha \"voz\" de narradora tava começando a ficar meio cansativa mesmo, achei que ia acabar gritando no seu ouvido daqui a pouco kkk. \n\nTô de volta ao normal agora. O que tá rolando?",
+   "avisos": [],
+   "metricas": {
+    "tokens_gerados": 54,
+    "tokens_por_s": 38.4,
+    "tokens_prompt": 2312,
+    "prompt_s": 0.48,
+    "carga_s": 0.0,
+    "primeira_palavra_s": 0.5,
+    "total_s": 1.9,
+    "primeira_palavra_exibida_s": 1.91,
+    "turno_total_s": 1.91
+   },
+   "contexto_tokens_estimado": 2608,
+   "vram_mib": 9137,
+   "estado": {
+    "humor": 0.319,
+    "paciencia": 0.75,
+    "curiosidade": 0.5,
+    "vinculo": 0.315,
+    "clima_usuario": "neutro",
+    "clima_ate": 0.0,
+    "interacoes": 5,
+    "atualizado_em": 1795975380.0,
+    "energia": 0.513,
+    "nivel_de_humor": "discreto"
+   },
+   "analise": {
+    "palavras": 35,
+    "pergunta": true,
+    "apelidos": [],
+    "risada": true,
+    "fala_de_robo": false,
+    "alegacao_sem_capacidade": [],
+    "afirma_sentir": false,
+    "vinculo_exclusivo": false,
+    "convite_desabafo": true,
+    "segundo_plano": false,
+    "abertura": "ufa finalmente minha"
+   }
+  }
+ ]
+}

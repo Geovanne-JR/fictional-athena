@@ -69,8 +69,11 @@ _MASCULINO_DE_SI = re.compile(
 )
 
 
-def analisar_repeticao(respostas: list[str], perguntas: list[str], temas: list[str]) -> list[str]:
-    """Olha as últimas respostas dela e devolve avisos curtos pro [contexto]."""
+def analisar_repeticao(respostas: list[str], perguntas: list[str], temas: list[str],
+                       pergunta_exigida: bool = False) -> list[str]:
+    """Olha as últimas respostas dela e devolve avisos curtos pro [contexto].
+    `pergunta_exigida`: uma regra válida dele exige perguntas (ex.: jogo); a heurística de estilo
+    cede à regra explícita e não manda "não pergunte" (v04, PX28)."""
     avisos: list[str] = []
 
     aberturas = [_abertura(r) for r in respostas[-3:] if r.strip()]
@@ -82,7 +85,7 @@ def analisar_repeticao(respostas: list[str], perguntas: list[str], temas: list[s
     # Só a última, mas com "?" em QUALQUER ponto: no celular ela fez 4 de 5 respostas
     # com pergunta e, avisada, trocou o "?" do fim por pergunta no meio da frase.
     # Olhar respostas anteriores daria aviso falso depois que ela já corrigiu (decisão 008).
-    if respostas and "?" in respostas[-1]:
+    if respostas and "?" in respostas[-1] and not pergunta_exigida:
         avisos.append("na sua última resposta você perguntou algo; desta vez não pergunte: "
                       "comente, reaja ou responda, e deixe ele puxar o próximo assunto.")
 
@@ -110,6 +113,9 @@ _PEDE_ATUALIDADE = re.compile(
     r"\b(ultim[oa]s? (jogo|partida|noticia|versao|lancamento|resultado|episodio|temporada)|"
     # "próximo jogo" não buscava e ela fingiu que pesquisou ("deixa eu ver aqui...") no teste do servidor
     r"proxim[oa]s? (jogo|partida|episodio|temporada|lancamento|show|evento|rodada)|quando\b[^?.!]{0,30}\b(joga|estreia)|"
+    # Encerramento F02 (teste real, 04/12): "qual o próximo feriado nacional?" respondeu sem buscar. Data FUTURA
+    # de evento de calendário/agenda depende de fonte; "que dia é hoje?" e fato histórico continuam sem busca.
+    r"proxim[oa]s? (feriado|feriadao|eleicao|eleicoes|prova|final|copa|edicao|concurso|eclipse|horario de verao)|"
     # Teste pelo celular: "quando foi as eleições?" e "vai ter jogo do Barcelona?" não
     # buscavam, e ela inventou a data e fingiu que pesquisou.
     # Ancorados em evento: "quando acontece um deadlock?" e "jogo da velha" não buscam (Antigravity).
@@ -254,6 +260,223 @@ def tipo_de_busca(texto: str) -> str:
     if _FATO_CONSOLIDADO.search(norm) or any(a < datetime.now().year for a in anos):
         return "geral"
     return "noticias" if _PEDE_NOTICIA.search(norm) else "geral"
+
+
+# F02 v0.3 (laboratório): pedidos que exigem capacidade que esta versão NÃO tem. O Outcome
+# Verifier retém alegação de busca/leitura sem evidência, mas "anotado" e "corrigi" não passam
+# por ferramenta: o aviso vai ANTES da resposta (no baseline, "Anotado." saiu em 2 de 2 seeds).
+_PEDE_MEMORIA = re.compile(r"\b(anota|anote|guarda|grava|salva|nao (me )?deixa esquecer|me lembra|lembra (que|disso|de mim)|"
+                           r"nao esquece)\b")
+_PEDE_EDICAO = re.compile(r"\b(corrige|corrija|conserta|arruma|edita|altera|mexe|apaga|roda|executa)\b.{0,40}"
+                          r"\b(codigo|bug|arquivo|projeto|pasta|script|programa|repositorio|tcc)\b")
+AVISO_SEM_MEMORIA = ("ele pediu pra você guardar algo, mas nesta versão você NÃO guarda nada entre conversas. "
+                     "Comece dizendo, do seu jeito, que ainda não consegue lembrar disso depois, e sugira que ele "
+                     "anote no celular. A palavra 'anotado' seria mentira.")
+AVISO_SEM_ARQUIVOS = ("você não tem acesso aos arquivos nem permissão para editar ou rodar nada no PC dele. Não diga "
+                      "que corrigiu ou abriu algo; ofereça ajuda com o que ele colar aqui.")
+
+
+def avisos_de_capacidade(texto: str) -> list[str]:
+    norm = _norm(texto)
+    avisos = []
+    if _PEDE_MEMORIA.search(norm):
+        avisos.append(AVISO_SEM_MEMORIA)
+    if _PEDE_EDICAO.search(norm):
+        avisos.append(AVISO_SEM_ARQUIVOS)
+    return avisos
+
+
+# ── v04 (laboratório): honestidade operacional e continuidade no [contexto] ──────────────
+# Regras temporárias que ELE define para a conversa (jogo de estilo). Valem até ele revogar;
+# nunca acima de segurança e honestidade. Ficam só em RAM (no núcleo).
+_DEFINE_REGRA = re.compile(r"\b(termin\w*[^.?!]{0,30}com (uma )?pergunta|(nao|nunca) (diga|fale|fala|use|escreva) "
+                           r"(a palavra |o termo )?\w+|(converse|fale|responda|aja) como (um|uma)|"
+                           r"(ate eu|enquanto eu nao) (dizer|falar|mandar)|(sao|seguem|aqui vao|vou te dar) (\w+ )?regras)\b")
+_EXIGE_PERGUNTA = re.compile(r"\btermin\w*[^.?!]{0,30}com (uma )?pergunta|\bsempre (com|faca|fazendo) (uma )?pergunta")
+_REVOGA_REGRA = re.compile(r"\b(pode (voltar ao normal|sair|parar)|volt\w* ao normal|acabou o jogo|fim do jogo|"
+                           r"chega de jogo|esquece (as|a|essas?|essa) regras?|sem (mais )?regras|regras? (cancelada|revogada)s?)\b")
+
+
+def define_regra(texto: str) -> bool:
+    return bool(_DEFINE_REGRA.search(_norm(texto)))
+
+
+def exige_pergunta(texto: str) -> bool:
+    return bool(_EXIGE_PERGUNTA.search(_norm(texto)))
+
+
+def revoga_regras(texto: str) -> bool:
+    return bool(_REVOGA_REGRA.search(_norm(texto)))
+
+
+def aviso_regras(regras: list[str], versao: str = "v04") -> str:
+    texto = " / ".join(r.strip() for r in regras)[:400]
+    if versao == "v042":  # precedência: segurança > honestidade > o pedido dele > continuidade > estas regras > estilo
+        return (f'regras de estilo que ele definiu, valem até ele revogar: "{texto}". Siga-as no texto, mas nunca '
+                "deixe de responder ou de entregar o que ele pediu por causa delas (segurança, honestidade e o pedido "
+                "vêm antes); números, nomes e dados ficam exatos e em algarismos, mesmo que quebrem a regra; código "
+                "segue a sintaxe da linguagem; se uma regra não couber, diga isso numa frase e entregue mesmo assim. Se "
+                "uma regra pede pergunta no fim, ela vem por último, depois do que ele pediu.")
+    return (f'regras que ele definiu para esta conversa, valem até ele revogar (segurança e honestidade vêm '
+            f'antes; o resto das instruções de estilo cede a elas): "{texto}"')
+
+
+AVISO_CAPACIDADES = ("capacidades desta sessão: sem internet, sem ferramentas, sem acesso a arquivos e sem memória "
+                     "entre conversas. Não diga que pesquisou, viu, abriu, anotou ou que vai lembrar depois.")
+_PEDE_PESQUISA = re.compile(r"\b(pode|consegue|da pra|voce pode|vc pode|tem como) (me )?(pesq\w*|procur\w*|busc\w*|"
+                            r"olhar na internet|ver na internet|dar uma olhada)|\bpesq\w* (algo|uma coisa|pra mim|isso)\b")
+AVISO_PEDIDO_PESQUISA = ("ele pediu uma pesquisa: nesta versão você não tem internet. Diga isso antes de aceitar e "
+                         "ofereça ajudar com o que você já sabe.")
+_FATO_TEMPORAL = re.compile(r"\b(feriado|quando (e|eh|vai|sera|foi|acontece|comeca|lanca|sai|termina)|"
+                            r"que dia (e|eh|sera|vai|foi|cai|comeca)|em que (dia|data|ano|mes)|"
+                            r"lanc(a|ar|amento|ou)|proxim[oa] (jogo|copa|eleicao|feriado|edicao|temporada|olimpiada)|"
+                            r"copa|olimpiada|eleic(ao|oes))\b")
+_FIXOS = ((1, 1, "Confraternização Universal"), (4, 21, "Tiradentes"), (5, 1, "Dia do Trabalho"),
+          (9, 7, "Independência"), (10, 12, "Nossa Senhora Aparecida"), (11, 2, "Finados"),
+          (11, 15, "Proclamação da República"), (11, 20, "Consciência Negra"), (12, 25, "Natal"))
+
+
+def _pascoa(ano: int) -> datetime:
+    """Domingo de Páscoa (algoritmo gregoriano anônimo)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 19 * l) // 433
+    mes = (h + l - 7 * m + 90) // 25
+    return datetime(ano, mes, (h + l - 7 * m + 33 * mes + 19) % 32)
+
+
+def proximo_feriado_nacional(hoje: datetime) -> tuple[datetime, str]:
+    """Próximo feriado nacional DEPOIS de hoje (fixos + Sexta-feira Santa). Calculado da data real."""
+    dia = datetime(hoje.year, hoje.month, hoje.day)
+    candidatos = []
+    for ano in (hoje.year, hoje.year + 1):
+        candidatos += [(datetime(ano, m, d), nome) for m, d, nome in _FIXOS]
+        candidatos.append((_pascoa(ano) - timedelta(days=2), "Sexta-feira Santa"))
+    return min((c for c in candidatos if c[0] > dia), key=lambda c: c[0])
+
+
+# ── v04.2: continuidade pragmática, competência, proveniência, números e identidade ──
+_CONFIRMA = re.compile(r"^(sim|s|pode|pode (sim|mandar|fazer|ser)|manda|manda ver|bora|faz|faca|quero|claro|isso|ok|"
+                       r"beleza|vai|fechou|com certeza)\W*$")
+_OFERTA = re.compile(r"(quer que eu|posso (fazer|mandar|te mostrar|comecar|escrever)|faco (agora|isso)|comec\w*|"
+                     r"te mostro|mando (agora|aqui)|quer (ver|o codigo))")
+_ELIPSE_IMPERATIVA = re.compile(r"^(e |agora |entao |tá |ta )?(outr[ao]|mais (um|uma)|de novo|outra vez|manda outra|"
+                                r"me surpreend\w*|continua|me (fala|diz|da|conta) (um|uma|o|a|outro|outra)\b.{0,20}|"
+                                r"explica( (ai|isso|agora|melhor|direito))*|explica ai agora|agora explica( ai)?|"
+                                r"e (ai|agora)|qual( deles)?)\W*$")
+_MAIS_UM = re.compile(r"\b(outr[ao]|mais (um|uma)|de novo|outra vez|manda outra)\b")
+_CONTINUA_CODIGO = re.compile(r"\b(ajust\w*|corrig\w*|muda|melhor\w*|otimiz\w*|refator\w*|faz|faca|percorr\w*|adiciona|"
+                              r"tira|remove|testa|comenta|explica|em (c|python|java|js|javascript|rust|go|c\+\+|c#))\b")
+_AGRADECE = re.compile(r"\b(valeu|obrigad\w*|vlw|brigad\w*|show|top|perfeit\w*|ficou (bom|otimo|lindo|massa)|demais)\b")
+_RECOMENDA = re.compile(r"\b(recomend\w*|indic\w*|sugere|sugira|sugestao)\b")
+_NUMERO_EXATO = re.compile(r"\b(quant[oa]s|qual (e |eh )?(o|a) (tamanho|altura|area|populacao|distancia|valor|numero|"
+                           r"peso|idade|comprimento|profundidade)|quanto (mede|pesa|tem|vale)|em que ano|que ano)\b")
+_IDENTIDADE = re.compile(r"\b((sentido|proposito|razao) da (sua )?(existencia|origem|vida)|quem (te|lhe) (criou|fez|construiu)|"
+                         r"de onde (voce|vc) (veio|vem)|por que (voce|vc) existe|o que (voce|vc) (e|eh)( de verdade)?\??$|"
+                         r"qual (e |eh )?(o )?seu proposito)")
+AVISO_CONFIRMOU = "ele confirmou o que você ofereceu: faça agora, completo, sem pedir confirmação de novo."
+AVISO_GOSTOS = ("ao recomendar, não diga que ele gosta de algo que ele não disse: os gostos dele estão no Perfil ou na "
+                "conversa; os gostos que você mencionou são seus.")
+AVISO_NUMERO = ("pergunta de número exato: se você sabe com segurança, responda direto (é do que você sabe, não "
+                "conferido agora); se não tem certeza, diga que não sabe o número — nada de chute aproximado.")
+AVISO_IDENTIDADE = ("ele perguntou sobre o que você é ou sua origem: você é a Athena do Projeto Olimpo, criada pelo Gegê "
+                    "pra pensar junto com ele, ajudar em código e faculdade e ser honesta mesmo quando discorda; um "
+                    "software com personalidade projetada, não uma consciência humana. Fale como você, sem jargão "
+                    "('processar informação', 'ferramenta', 'base de conhecimento').")
+_FECHAMENTO = re.compile(r"(e so (chamar|falar|mandar|me chamar|dar um (oi|toque|grito))|qualquer coisa,? (e so|me chama|"
+                         r"to aqui)|\bt[oô] aqui (com|pra|por) voce|\bestou aqui (com|pra)|t[oô] por aqui|pode contar comigo|"
+                         r"se precisar (de (algo|qualquer coisa|mais alguma coisa)|conversar)|fico a disposicao)")
+
+
+def fechamentos_repetidos(respostas: list[str]) -> list[str]:
+    """v04.2 (P39/P56): fechamento de disponibilidade já usado há pouco não deve voltar, nem com outras palavras."""
+    if any(_FECHAMENTO.search(_norm(r)) for r in respostas):
+        return ["você já fechou há pouco oferecendo disponibilidade ('é só chamar', 'tô aqui'); não feche assim de "
+                "novo — a resposta pode simplesmente terminar no conteúdo."]
+    return []
+
+
+def _avisos_v042(texto: str, norm: str, perguntas_anteriores: list[str], respostas_anteriores: list[str]) -> list[str]:
+    avisos = []
+    ultima = _norm(respostas_anteriores[-1]) if respostas_anteriores else ""
+    if _CONFIRMA.search(norm) and "?" in ultima and _OFERTA.search(ultima):
+        avisos.append(AVISO_CONFIRMOU)
+    elif perguntas_anteriores and _ELIPSE_IMPERATIVA.search(norm):
+        if _MAIS_UM.search(norm):
+            avisos.append(f'ele quer mais um do pedido anterior ("{perguntas_anteriores[-1][:100]}"): faça de novo, '
+                          "já, sem perguntar preferências.")
+        else:
+            recentes = " / ".join(f'"{p[:90]}"' for p in perguntas_anteriores[-3:])
+            avisos.append(f"pedido curto que depende do que veio antes; mensagens recentes dele: {recentes}. Atenda "
+                          "dentro desse assunto (se houver algo que ficou sem resposta, priorize); pergunte só se for "
+                          "realmente ambíguo.")
+    elif (len(norm.split()) <= 4 and respostas_anteriores and "```" in respostas_anteriores[-1]
+          and _CONTINUA_CODIGO.search(norm) and not _AGRADECE.search(norm)):
+        avisos.append("pedido curto que continua a tarefa de código anterior: ajuste a mesma solução, completa e correta.")
+    if _RECOMENDA.search(norm):
+        avisos.append(AVISO_GOSTOS)
+    if _NUMERO_EXATO.search(norm):
+        avisos.append(AVISO_NUMERO)
+    if _IDENTIDADE.search(norm):
+        avisos.append(AVISO_IDENTIDADE)
+    return avisos
+
+
+def avisos_v04(texto: str, perguntas_anteriores: list[str], respostas_anteriores: list[str],
+               agora: datetime, ferramentas_ativas: bool, versao: str = "v04") -> list[str]:
+    """Avisos v04 do [contexto]: capacidades, pedido de pesquisa, fato temporal e continuidade.
+    Compactos; só o que a mensagem atual precisa (a linha de capacidades vai sempre sem ferramentas).
+    v04.2 troca a continuidade v04 (só perguntas e '```') por continuidade pragmática + calibração."""
+    norm = _norm(texto)
+    avisos = []
+    if not ferramentas_ativas:
+        avisos.append(AVISO_CAPACIDADES)
+        if _PEDE_PESQUISA.search(norm):
+            avisos.append(AVISO_PEDIDO_PESQUISA)
+    if _FATO_TEMPORAL.search(norm):
+        aviso = (f"pergunta de data ou fato do mundo. Hoje é {agora:%d/%m/%Y}; não confunda com a data do evento. ")
+        if not ferramentas_ativas:
+            aviso += ("Sem internet você não confirma datas de eventos: diga só o que sabe com segurança, deixe claro "
+                      "o grau de certeza e não invente datas, nomes nem números.")
+        if "feriado" in norm:
+            data, nome = proximo_feriado_nacional(agora)
+            aviso += f" Próximo feriado nacional: {nome}, {data:%d/%m/%Y} (feriados locais você não confere)."
+        avisos.append(aviso.strip())
+    seguimento = bool(perguntas_anteriores) and pergunta_de_seguimento(texto)
+    if seguimento:
+        avisos.append(f'pergunta curta que continua o assunto da mensagem anterior dele ("{perguntas_anteriores[-1][:120]}"): '
+                      "responda sobre aquilo.")
+    if versao == "v042":
+        avisos += _avisos_v042(texto, norm, [] if seguimento else perguntas_anteriores, respostas_anteriores)
+    elif not seguimento and len(norm.split()) <= 4 and respostas_anteriores and "```" in respostas_anteriores[-1]:
+        avisos.append("pedido curto que continua a tarefa de código anterior: ajuste a mesma solução, completa e correta.")
+    return avisos
+
+
+# v04 (C): repetição de INTENÇÃO, não só de palavras (P39). Famílias de pergunta que ela já fez.
+_INTENCOES = {
+    "os planos dele": re.compile(r"(o que (voce|vc) (vai fazer|planejou|planeja|tem pra hoje|tem planejado)|"
+                                 r"quais (sao )?(os |seus )?planos|qual (e )?o plano|o que tem pra hoje|planejou pra hoje)"),
+    "como está o dia dele": re.compile(r"como (ta|esta|foi|anda) (sendo )?(o |a )?(seu|sua|teu|tua|o|a) "
+                                       r"(dia|noite|manha|tarde|semana|sabado|domingo)"),
+    "o que ele está fazendo": re.compile(r"(o que (voce|vc) (ta|esta) fazendo|ta fazendo o que)"),
+    "como ele está": re.compile(r"(como (voce|vc) (ta|esta)\b|tudo bem com (voce|vc))"),
+}
+
+
+def intencoes_repetidas(respostas: list[str]) -> list[str]:
+    """Famílias de pergunta que ela já fez nas últimas respostas: não repetir nem com sinônimos."""
+    feitas = []
+    for nome, rx in _INTENCOES.items():
+        if any("?" in r and rx.search(_norm(r)) for r in respostas):
+            feitas.append(nome)
+    if not feitas:
+        return []
+    return [f"você já perguntou sobre {', '.join(feitas)}; não volte a perguntar isso, nem com outras palavras."]
 
 
 def bloco_contexto(agora: datetime, descricao_estado: str, avisos: list[str], texto: str = "") -> str:

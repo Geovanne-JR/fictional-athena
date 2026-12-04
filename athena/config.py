@@ -26,11 +26,39 @@ class Config:
     ferramentas_ativas: bool = True
     porta_servidor: int = 8765
     sessao_minutos: int = 30
-    diario_v1: bool = False
+    diario_v1: bool = False  # P-5: diário legado desligado até a persistência segura (F01.2)
     # F03.1 (experimental): captura explícita no armazém canônico. Desligada por padrão; só dados sintéticos.
     memoria_captura: bool = False
     memoria_recuperacao: bool = False   # F03.2 (experimental): até 2 fatos anotados no [contexto]
-    canal_memoria: str = "terminal"  # P-5: diário legado desligado até a persistência segura (F01.2)
+    canal_memoria: str = "terminal"
+    personalidade: str = "base"  # F02 (laboratório): "v03" (v03b), "v04b" (honestidade/contexto), "v04" (+expressividade)
+    # Piloto de pesquisa F02 (laboratório). Sem `capacidades` na config (None), vale a fundação:
+    # todas as ferramentas registradas, destino escolhido pelo .env, enriquecimento ligado.
+    capacidades: frozenset[str] | None = None
+    rede_real: bool = False
+    busca_destinos: frozenset[str] = frozenset({"duckduckgo"})
+    busca_enriquecimento: bool = False
+    busca_max_operacoes: int = 4
+    busca_referencias: bool = True
+
+    def politica_turno(self):
+        """PoliticaTurno do piloto, ou None (fundação). Só a busca textual tem efeito externo
+        liberável aqui; ler_pagina/enriquecimento exigem http+dns e ficam de fora no 1º recorte."""
+        if self.capacidades is None:
+            return None
+        from .privacidade import PoliticaTurno
+        from .rede import DESTINOS_HTTPS
+        efeitos, hosts = set(), set()
+        if "buscar_web" in self.capacidades:
+            # transporte restrito: a resolução do host fixo (dns) e a requisição (busca) são efeitos reais
+            efeitos |= {"busca", "dns"}
+            hosts = {DESTINOS_HTTPS[d][0] for d in self.busca_destinos if d in DESTINOS_HTTPS}
+        if self.busca_enriquecimento or "ler_pagina" in self.capacidades:
+            efeitos |= {"http", "dns"}
+        return PoliticaTurno(capacidades=frozenset(self.capacidades), efeitos=frozenset(efeitos),
+                             destinos=frozenset(self.busca_destinos), hosts_dns=frozenset(hosts),
+                             max_operacoes=self.busca_max_operacoes,
+                             rede_real=self.rede_real, referencias=self.busca_referencias)
 
     @property
     def opcoes_ollama(self) -> dict:
@@ -96,6 +124,33 @@ def carregar(caminho: Path | None = None) -> Config:
         sessao_minutos=int(d.get("servidor", {}).get("sessao_minutos", 30)),
         diario_v1=d["memoria"].get("diario_v1", False) is True,
         memoria_captura=d["memoria"].get("captura", False) is True,  # só true explícito liga
-        # F03.2 bloqueada (R27/I5, F-ADR-006): a config NÃO liga a recuperação; só os testes a exercitam.
-        memoria_recuperacao=False,
+        # F03.2: contrato "entrega = despacho" ratificado pelo Gegê (04/12/2026, F-ADR-006). Só `true`
+        # explícito liga; o padrão continua desligado e só há dados sintéticos até a homologação da memória.
+        memoria_recuperacao=d["memoria"].get("recuperacao", False) is True,
+        personalidade=(p if (p := d["persona"].get("personalidade")) in ("v03", "v04b", "v04", "v042") else "base"),
+        **_piloto_de_busca(d.get("ferramentas", {})),
     )
+
+
+_CAPACIDADES_DO_PILOTO = frozenset({"buscar_web"})  # 1º recorte: ler_pagina e status_do_pc não entram
+
+
+def _piloto_de_busca(fer: dict) -> dict:
+    """[ferramentas] capacidades / rede_real e [ferramentas.busca]. Valor estranho fecha (lista vazia,
+    rede real desligada), nunca abre. Capacidade fora do 1º recorte é descartada."""
+    if "capacidades" not in fer:
+        return {}
+    caps = fer.get("capacidades")
+    caps = frozenset(c for c in caps if isinstance(c, str)) & _CAPACIDADES_DO_PILOTO if isinstance(caps, list) else frozenset()
+    busca = fer.get("busca") if isinstance(fer.get("busca"), dict) else {}
+    destinos = busca.get("destinos", ["duckduckgo"])
+    destinos = frozenset(x for x in destinos if x == "duckduckgo") if isinstance(destinos, list) else frozenset()
+    teto = busca.get("max_operacoes_por_turno", 4)
+    return {
+        "capacidades": caps,
+        "rede_real": fer.get("rede_real") is True,
+        "busca_destinos": destinos,
+        "busca_enriquecimento": False,  # 1º recorte: desligado mesmo se a config pedir
+        "busca_max_operacoes": teto if isinstance(teto, int) and not isinstance(teto, bool) and 1 <= teto <= 8 else 1,
+        "busca_referencias": busca.get("referencias", True) is not False,
+    }
