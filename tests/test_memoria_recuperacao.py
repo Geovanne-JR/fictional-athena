@@ -97,9 +97,10 @@ def test_fato_relevante_vai_so_para_o_contexto_deste_turno(tmp_path):
     a = athena(tmp_path)
     anotar(a, "anota que gosto de xadrez", "anota que estou estudando cerâmica")
     ctx = contexto(a, "bora jogar xadrez hoje")
-    assert "«gosto de xadrez»" in ctx and "cerâmica" not in ctx and "são dele, não seus" in ctx
-    assert "xadrez»" not in json.dumps(a.memoria.mensagens(), ensure_ascii=False)   # nunca no histórico
-    assert a.cerebro.transacao_aberta == [False]                                      # nada aberto na geração
+    assert '"fato": "gosto de xadrez"' in ctx and "cerâmica" not in ctx and "NÃO são seus gostos" in ctx
+    assert "gosto de xadrez" not in json.dumps(a.memoria.mensagens(), ensure_ascii=False)   # nunca no histórico
+    # trava de entrega segurada só até o 1º sinal do modelo (despacho); depois do turno, nada aberto
+    assert a.cerebro.transacao_aberta == [True] and not a._arm.db.in_transaction
 
 
 def test_recuperacao_desligada_nao_le_nem_abre(tmp_path):
@@ -108,7 +109,7 @@ def test_recuperacao_desligada_nao_le_nem_abre(tmp_path):
     a.dormir()
     b = athena(tmp_path, recuperacao=False)
     ctx = contexto(b, "bora jogar xadrez")
-    assert "xadrez»" not in ctx and b._arm is None
+    assert "\"fato\": \"gosto de xadrez\"" not in ctx and b._arm is None
 
 
 def test_config_padrao_tem_recuperacao_desligada():
@@ -128,7 +129,7 @@ def test_fato_esquecido_nao_e_entregue(tmp_path):
     a = athena(tmp_path)
     anotar(a, "anota que gosto de xadrez")
     a._arm.esquecer(a._arm.chave_do_fato("gosto de xadrez"))
-    assert "xadrez»" not in contexto(a, "bora jogar xadrez")
+    assert "\"fato\": \"gosto de xadrez\"" not in contexto(a, "bora jogar xadrez")
 
 
 def test_reconhecimento_tardio_nao_entrega(tmp_path):
@@ -193,10 +194,11 @@ def test_esquecimento_concorrente_espera_a_entrega_e_a_proxima_nao_entrega(tmp_p
 def test_busca_incompleta_abstem(tmp_path):
     a = pe.Armazem(tmp_path, REG)
     for i in range(3):
-        a.gravar_fato(f"estou lendo livro{i}", origem="anota x", turno="a1")
+        g = a.gravar_fato(f"estou lendo livro{i}", origem="anota x", turno="a1")
+        assert g.confirmado, g
     recebidos = []
     r = a.entregar_relevantes(lambda c: [i for i, _ in c], recebidos.extend, maximo_candidatos=2)
-    assert r.confirmado and r.motivo == "candidatos_demais" and recebidos == []
+    assert r.confirmado and r.motivo == "candidatos_demais" and recebidos == [], r
 
 
 def test_resultado_e_eventos_sem_valores(tmp_path):
@@ -208,9 +210,10 @@ def test_resultado_e_eventos_sem_valores(tmp_path):
 
 def test_consumidor_que_falha_nao_confirma(tmp_path):
     a = pe.Armazem(tmp_path, REG)
-    a.gravar_fato("gosto de xadrez", origem="anota x", turno="a1")
+    g = a.gravar_fato("gosto de xadrez", origem="anota x", turno="a1")
+    assert g.confirmado, g
     r = a.entregar_relevantes(lambda c: [i for i, _ in c], lambda itens: (_ for _ in ()).throw(RuntimeError("x")))
-    assert not r.confirmado and r.motivo == "consumidor" and not a.db.in_transaction
+    assert not r.confirmado and r.motivo == "consumidor" and not a.db.in_transaction, r
 
 
 # ═════════ revisão final (Codex): F03.2 fica como teste isolado ═════════
@@ -242,4 +245,4 @@ def test_falha_no_meio_do_lote_descarta_tudo(tmp_path, monkeypatch):
             raise RuntimeError("quebrou no segundo")
         return original(texto, registro)
     monkeypatch.setattr(pv, "reconhecer", reconhecer)
-    assert "xadrez»" not in contexto(a, "bora jogar xadrez")
+    assert "\"fato\": \"gosto de xadrez\"" not in contexto(a, "bora jogar xadrez")

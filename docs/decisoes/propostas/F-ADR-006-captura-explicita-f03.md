@@ -50,3 +50,42 @@ Falsos positivos conservadores aceitos: "estruturas de dados e algoritmos" (coor
 
 ## Para ratificar
 Revisão independente (Codex) e auditoria (AGENTS.md: toca dados persistentes) antes de qualquer uso com dados reais; decisão do Gegê.
+
+## F03.2 r2 — contrato da ENTREGA AO MODELO (03–04/12/2026, proposta; recuperação ainda NÃO ligável pela config)
+
+**Problema** (revisão final da F03.2): entre a seleção sob a trava e o envio ao modelo, um esquecimento confirmado por outra conexão não impedia o fato de chegar ao modelo.
+
+**Alternativas** (propostas independentes; a do Claude foi escrita antes de ler a do Codex):
+| | Codex | Claude |
+|---|---|---|
+| Onde é a "entrega" | incorporação do prompt no runtime (prefill confirmado pelo receptor) | **despacho** do pedido ao modelo, feito sob a trava depois da revalidação |
+| Mecanismo | barreira no receptor; exige caminho de inferência sob controle da Athena; sem isso, F03.2 desligada | `admitir_entrega` (`BEGIN IMMEDIATE`, a mesma trava do esquecimento) da revalidação até o 1º evento do stream |
+| Concessões no banco (leases) | mais estado; lease órfã pode travar o esquecimento | descartadas pelo mesmo motivo |
+| Época/versão | só sinal de invalidação; não fecha a janela sozinha | não usada |
+| Derivadas | turno com fatos sem ferramentas e fora do histórico | marcadas pela ENTREGA (`_fatos` = id+digest), redigidas em definitivo quando o fato some; turno com fato sem ferramentas/busca; derivadas fora da consulta de busca |
+
+**Implementado (menor solução, sem tabela nova, sem segunda fonte):** `Armazem.admitir_entrega` + `AdmissaoDeEntrega.liberar`; `Athena._conversar_admitido` por rodada (inclusive rodadas de ferramenta e nova tentativa); `MemoriaCurta.para_modelo/referencias_de_fatos/redigir_derivadas`; `privacidade.bloco_de_fatos` (JSON escapado, autoria do usuário, não-instrução; D5 = bloco inteiro ≤ 200 tokens pelo estimador do histórico); relevância por palavra inteira com plural controlado e moldura só com recordação sobre o próprio usuário.
+
+**Contrato verificado** (`tests/test_memoria_entrega.py`, SQLite real + outra conexão + cérebro falso com barreiras): E1 esquecido antes → fato fora do pedido; E2 esquecimento durante o despacho espera o 1º sinal; E3 confirma enquanto a geração segue (sem trava); E4 aborto solta a trava (entrega indeterminada, nunca revogada); E5 derivada/paráfrase redigida na rodada e nos turnos seguintes; E6 sem ferramentas/busca com fato em jogo.
+
+**Limites honestos:** (1) com "entrega = despacho", o Ollama pode incorporar o pedido depois de a trava ser solta num aborto — o pedido já tinha sido despachado antes de o esquecimento confirmar, por isso é "entrega indeterminada"; a definição mais forte do Codex (incorporação confirmada pelo receptor) exige controlar o runtime; (2) o cache KV interno do Ollama não é controlado; (3) o esquecimento pedido durante um despacho lento (> `ESPERA_TRAVA_MS`) FALHA (nunca confirma falso); (4) fala do próprio usuário no histórico não é redigida.
+
+**Decisão pendente (Gegê):** qual definição de "entrega" vale. Com "despacho", o contrato está demonstrado; com "incorporação", a F03.2 segue desligada. Por isso `memoria_recuperacao` continua sem ser lido da config.
+
+## F03.3 — manutenção explícita (03–04/12/2026, proposta)
+`privacidade.decidir_manutencao` (gramática da mensagem inteira: `esquece/apaga [a anotação (de) que|que|:] ALVO` e `troca/corrige ... ALVO por|para NOVO`; sem pergunta, outro pedido, negação, hipótese, condição, citação; "por/para" repetido = ambíguo; o NOVO passa pelas regras da captura); `Armazem.esquecer_fato` (alvo EXATO pelo valor normalizado, mesmo `esquecer`) e `Armazem.corrigir_fato` (tombstone do antigo + gravação do novo numa só transação, origem `correcao`, recusa novo esquecido/existente/igual); `Athena._manter` responde pelo núcleo a partir do `Resultado`, depois de erro só CONFIRMA com evidência desta operação (fato novo com origem = este turno), alvo ainda presente = falhou, qualquer outro caso (inclusive a conferência falhar) = indeterminado; esquecimento após erro nunca é confirmado; guarda marcador no histórico. Testes: `tests/test_memoria_manutencao.py` (alvo exato, aproximação não apaga, ressurreição, correção atômica, recusas sem tocar no antigo, quedas antes/depois do COMMIT inclusive queda real de processo, reinício, memória desligada, fato corrigido some das entregas seguintes).
+
+## Revisões do Codex desta rodada (04/12/2026, somente leitura, material embutido)
+| Rodada | Fronteira F03.2 | F03.3 | Achados principais (todos corrigidos pela causa) |
+|---|---|---|---|
+| r1 | REJEITAR | REJEITAR | chamadas de ferramenta em turno com fato registradas/reenviadas; derivada em trânsito não revalidada; recusa de memória ainda enviava derivadas; trava vazava com exceção entre admissão e `try`; `_manter` fabricava CONFIRMADO após erro; testes F03.3 fora do pacote |
+| r2 | REJEITAR | APROVAR COM RESSALVAS | filtragem por id em vez do par (id, digest); `liberar()` com falha dupla deixava transação aberta; teste de trânsito não exercitava o esquecimento; conferência pós-erro sem proteção |
+| r3 (confirmação) | **APROVAR** | **APROVAR** | nenhum |
+
+Correções que valem como regra: em turno com fato em jogo, chamada de ferramenta pedida pelo modelo é DESCARTADA (nem evento, nem histórico, nem reenvio); toda referência é o PAR (id, digest); `AdmissaoDeEntrega.liberar` só solta a referência depois de encerrar a transação e, se nem COMMIT nem ROLLBACK funcionam, fecha o armazém (memória indisponível na sessão, nunca escritor preso).
+
+**Achado nosso (bug real do F03.1):** a chave derivada `f1-` + HMAC hex entrava no classificador de privacidade; ~0,4% das chaves aleatórias casam com padrão de telefone/CPF/cartão (medido em 3000 chaves) e o fato comum era recusado ao acaso como "dado protegido" — era a causa de falhas intermitentes da suíte (banco do teste sem fato e sem evento). Correção: a chave DERIVADA fica fora da classificação; chave escrita por quem chama continua classificada e o prefixo segue reservado. Teste com uma chave real que casa o padrão.
+
+Suíte (Windows, isolada, rede externa bloqueada): **1014 aprovados, 0 falhas, 0 tentativas de rede**.
+
+**Continua pendente (Gegê):** ratificar "entrega = despacho". A aprovação do Codex vale sob essa definição; com "incorporação confirmada pelo receptor", a F03.2 segue desligada. `memoria_recuperacao` continua sem ser lido da config.

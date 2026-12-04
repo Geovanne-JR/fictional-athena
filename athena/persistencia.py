@@ -37,7 +37,7 @@ NOME = "memoria"
 MAX_VALOR, MAX_CHAVE, MAX_ORIGEM = 500, 100, 2000
 ESPERA_LIMPEZA_MS = 200   # espera máxima por leitores no checkpoint do WAL
 ESPERA_TRAVA_MS = 10_000  # espera máxima pela seção crítica (escrita, esquecimento, entrega)
-TIPOS_DE_ORIGEM = ("pedido_explicito",)
+TIPOS_DE_ORIGEM = ("pedido_explicito", "correcao")   # F03.3: correção explícita
 CANAIS = ("terminal", "web", "teste")
 _TURNO = re.compile(r"^[0-9a-f]{1,32}$")
 _IMPRESSAO = b"athena-impressao-chave-v1"
@@ -148,6 +148,42 @@ def _impressao(chave: bytes) -> str:
 
 def _falha(exc: BaseException) -> Resultado:
     return Resultado(NOME, Desfecho.FALHOU, {"erro": f"armazenamento ({type(exc).__name__})"}, "armazenamento")
+
+
+class AdmissaoDeEntrega:
+    """Trava de entrega aberta por `Armazem.admitir_entrega`. `validos`/`invalidos`: PARES (id, digest hex)
+    — o id sozinho não basta (o mesmo id pode voltar com outro valor)."""
+
+    def __init__(self, db: sqlite3.Connection, validos: frozenset[tuple[int, str]],
+                 invalidos: frozenset[tuple[int, str]], descartar: Callable[[], None]):
+        self._db, self.validos, self.invalidos, self._descartar = db, validos, invalidos, descartar
+
+    @property
+    def aberta(self) -> bool:
+        return self._db is not None and self._db.in_transaction
+
+    def liberar(self) -> None:
+        """Fim da fronteira (idempotente). Só leitura: COMMIT e ROLLBACK equivalem; se o COMMIT falhar,
+        tenta ROLLBACK (a transação nunca fica aberta por descuido)."""
+        db = self._db
+        if db is None:
+            return
+        try:
+            if db.in_transaction:
+                try:
+                    db.execute("COMMIT")
+                except sqlite3.Error:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+        except BaseException:
+            # Nem COMMIT nem ROLLBACK: a conexão é DESCARTADA (fechar desfaz a transação) e o armazém fica
+            # fechado nesta sessão — memória indisponível, nunca transação aberta segurando o escritor.
+            try:
+                self._descartar()
+            finally:
+                self._db = None
+            raise
+        self._db = None
 
 
 class Armazem:
@@ -279,7 +315,12 @@ class Armazem:
                 or len(valor) > MAX_VALOR or len(chave) > MAX_CHAVE or len(origem) > MAX_ORIGEM:
             return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
         try:
-            veredito, origem_limpa = self._classificar((chave, valor, *apelidos), origem)
+            # A chave da captura é DERIVADA (HMAC hex, não vem do usuário): fica fora da classificação. Hex
+            # aleatório casa com padrão de telefone/CPF/cartão em ~0,4% das chaves e recusaria um fato comum
+            # ao acaso (achado do flake da suíte, F03 r2). Chave escrita por quem chama continua classificada.
+            derivada = _captura and chave == self.chave_do_fato(valor)
+            veredito, origem_limpa = self._classificar((valor, *apelidos) if derivada else (chave, valor, *apelidos),
+                                                       origem)
         except Exception:  # noqa: BLE001 — sem classificação de TODOS os campos, nada é gravado
             return Resultado(NOME, Desfecho.RECUSADO, {"erro": "proteção indisponível"}, "classificacao_falhou")
         if veredito != "ok":
@@ -439,15 +480,16 @@ class Armazem:
         try:
             db.execute("BEGIN IMMEDIATE")
             try:
-                linhas = db.execute("SELECT f.id, f.valor, f.criado FROM fatos f ORDER BY f.id LIMIT ?",
+                linhas = db.execute("SELECT f.id, f.valor, f.criado, f.digest FROM fatos f ORDER BY f.id LIMIT ?",
                                     (maximo_candidatos + 1,)).fetchall()
                 self._queda("relevantes:dentro")
                 entregues, motivo = [], ""
                 if len(linhas) > maximo_candidatos:
                     motivo = "candidatos_demais"
                 else:
-                    escolhidos = set(selecionar([(i, v) for i, v, _ in linhas]))
-                    entregues = [{"valor": v, "anotado_em": c} for i, v, c in linhas if i in escolhidos]
+                    escolhidos = set(selecionar([(i, v) for i, v, _, _ in linhas]))
+                    entregues = [{"id": i, "digest": d.hex(), "valor": v, "anotado_em": c}
+                                 for i, v, c, d in linhas if i in escolhidos]
                     if entregues:
                         consumidor(entregues)
                 db.execute("COMMIT")
@@ -461,6 +503,107 @@ class Armazem:
             return Resultado(NOME, Desfecho.FALHOU, {"erro": "seleção ou consumidor falhou"}, "consumidor")
         return Resultado(NOME, Desfecho.CONFIRMADO, {"entregues": len(entregues)}, motivo,
                          evidencias=frozenset({"leitura_memoria"}))
+
+    # ── F03.3: manutenção explícita (alvo EXATO pelo valor normalizado; nada por aproximação) ──
+    def esquecer_fato(self, valor: str) -> Resultado:
+        """Esquece o fato cujo valor normalizado é EXATAMENTE `valor` (a chave deriva dele). Não achou =
+        CONFIRMADO com `encontrado: False` (nada apagado). Mesmo caminho de `esquecer` (I3, tombstone,
+        limpeza)."""
+        if not self.aberto:
+            return self._indisponivel()
+        if not isinstance(valor, str) or not valor.strip():
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
+        return self.esquecer(self.chave_do_fato(valor))
+
+    def corrigir_fato(self, antigo: str, novo: str, *, origem: str, turno: str, canal: str = "teste") -> Resultado:
+        """Troca o fato `antigo` (alvo exato) por `novo` numa ÚNICA transação: tombstone do antigo +
+        remoção (I3) + origem `correcao` + gravação do novo. Ou tudo vale, ou nada. Novo valor esquecido
+        antes é recusado (tombstone); novo igual a um fato existente também (não duplica). A classificação
+        (I7) do novo e da origem é feita ANTES de abrir a transação, como em `gravar`."""
+        if not self.aberto:
+            return self._indisponivel()
+        campos = (antigo, novo, origem, turno)
+        if not all(isinstance(c, str) and c.strip() for c in campos) or not _TURNO.match(turno) \
+                or canal not in CANAIS or len(novo) > MAX_VALOR or len(origem) > MAX_ORIGEM:
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "campos inválidos"}, "campos_invalidos")
+        try:
+            veredito, origem_limpa = self._classificar((novo,), origem)
+        except Exception:  # noqa: BLE001
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "proteção indisponível"}, "classificacao_falhou")
+        if veredito != "ok":
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "dado protegido não é gravado"}, veredito)
+        k_antigo, k_novo = normalizar(self.chave_do_fato(antigo)), normalizar(self.chave_do_fato(novo))
+        d_antigo, d_novo = self._digest(antigo), self._digest(novo)
+        if d_antigo == d_novo:
+            return Resultado(NOME, Desfecho.RECUSADO, {"erro": "nada a corrigir"}, "sem_mudanca")
+        db = self.db
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                linha = _um(db.execute("SELECT id, digest FROM fatos WHERE chave=?", (k_antigo,)))
+                if not linha or not hmac.compare_digest(linha[1], d_antigo):
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": False, "corrigido": False},
+                                     "alvo_inexistente")
+                if _um(db.execute("SELECT 1 FROM exclusoes WHERE digest=?", (d_novo,))):
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.RECUSADO, {"erro": "valor esquecido não é regravado"},
+                                     "valor_esquecido")
+                if _um(db.execute("SELECT 1 FROM fatos WHERE chave=? OR digest=?", (k_novo, d_novo))):
+                    db.execute("ROLLBACK")
+                    return Resultado(NOME, Desfecho.RECUSADO, {"erro": "o novo valor já está anotado"}, "ja_existia")
+                db.execute("INSERT OR IGNORE INTO exclusoes(digest, normalizacao, criado) VALUES (?,?,?)",
+                           (d_antigo, NORMALIZACAO, time.time()))
+                alvos = db.execute("SELECT id, origem_id FROM fatos WHERE digest=?", (d_antigo,)).fetchall()
+                db.executemany("DELETE FROM fatos WHERE id=?", [(i,) for i, _ in alvos])
+                db.executemany("DELETE FROM origens WHERE id=? AND NOT EXISTS (SELECT 1 FROM fatos WHERE origem_id=?)",
+                               [(o, o) for o in {o for _, o in alvos}])
+                self._queda("corrigir:apos_tombstone")
+                oid = db.execute("INSERT INTO origens(turno, tipo, canal, texto_hmac, criado) VALUES (?,?,?,?,?)",
+                                 (turno, "correcao", canal, self._hmac("origem-v1", origem_limpa), time.time())).lastrowid
+                fid = db.execute("INSERT INTO fatos(chave, valor, digest, origem_id, criado) VALUES (?,?,?,?,?)",
+                                 (k_novo, novo, d_novo, oid, time.time())).lastrowid
+                db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('corrigido', 1, ?)", (time.time(),))
+                obrigacao = db.execute("INSERT INTO limpezas(criado) VALUES (?)", (time.time(),)).lastrowid
+                self._queda("corrigir:antes_commit")
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as exc:
+            return _falha(exc)
+        self._queda("corrigir:apos_commit")
+        self._limpar_wal()
+        return Resultado(NOME, Desfecho.CONFIRMADO, {"encontrado": True, "corrigido": True, "fato": fid,
+                                                     "limpeza_fisica": self._estado_limpeza(obrigacao)},
+                         evidencias=frozenset({"gravacao", "esquecimento"}))
+
+    def admitir_entrega(self, referencias: set[tuple[int, str]]) -> "AdmissaoDeEntrega":
+        """F03.2 — fronteira de ENTREGA AO MODELO (proposta). Abre `BEGIN IMMEDIATE` (a mesma trava do
+        esquecimento, entre processos) e confere quais fatos (id + digest) ainda existem. Quem chama monta
+        a requisição só com os válidos, DESPACHA ao modelo ainda sob a trava e chama `liberar()` no
+        primeiro sinal de resposta (ou ao abortar). Esquecimento confirmado antes → fato fora da
+        requisição; pedido durante → espera o despacho (até `ESPERA_TRAVA_MS`) ou falha, nunca confirma
+        falso. Só leitura: nada é escrito. Não segura nada durante o resto da geração."""
+        if not self.aberto:
+            raise ErroArmazem("armazém fechado")
+        db = self.db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            pares = {(int(i), str(d)) for i, d in referencias}
+            ids = sorted({i for i, _ in pares})
+            existentes = set()
+            for k in range(0, len(ids), 500):
+                lote = ids[k:k + 500]
+                existentes |= {(i, d.hex()) for i, d in db.execute(
+                    f"SELECT id, digest FROM fatos WHERE id IN ({','.join('?' * len(lote))})", lote)}
+            self._queda("entrega:admitida")
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        return AdmissaoDeEntrega(db, frozenset(pares & existentes), frozenset(pares - existentes), self.fechar)
 
     # ── I3: esquecimento por referência ──
     def esquecer(self, chave: str) -> Resultado:

@@ -95,10 +95,37 @@ class MemoriaCurta:
     def mensagens(self) -> list[dict]:
         return [m for t in self.turnos for m in t]
 
-    def ultimas_respostas(self, n: int) -> list[str]:
+    # ── F03.2: respostas DERIVADAS de fatos anotados (marca "_fatos" = pares (id, digest) do armazém) ──
+    REDIGIDA = "[resposta omitida: usava uma anotação que foi esquecida]"
+
+    def para_modelo(self, sem_derivadas: bool = False) -> list[dict]:
+        """Cópias sem marcas internas (o cliente do modelo só recebe campos conhecidos). Com
+        `sem_derivadas`, respostas derivadas de fatos ficam de fora (turno em que ele recusou a memória)."""
+        return [{k: v for k, v in m.items() if not k.startswith("_")} for t in self.turnos for m in t
+                if not (sem_derivadas and m.get("_fatos"))]
+
+    def referencias_de_fatos(self) -> set[tuple[int, str]]:
+        return {tuple(r) for t in self.turnos for m in t for r in m.get("_fatos", ())}
+
+    def redigir_derivadas(self, invalidos: set[tuple[int, str]]) -> int:
+        """Redige EM DEFINITIVO toda mensagem derivada de um fato invalidado (inclusive paráfrases e
+        chamadas de ferramenta: a marca vem da entrega, não do texto). Devolve quantas mudaram."""
+        if not invalidos:
+            return 0
+        n = 0
+        for t in self.turnos:
+            for i, m in enumerate(t):
+                if any(tuple(r) in invalidos for r in m.get("_fatos", ())):
+                    t[i] = {"role": m["role"], "content": self.REDIGIDA,
+                            **({"tool_name": m["tool_name"]} if "tool_name" in m else {})}
+                    n += 1
+        return n
+
+    def ultimas_respostas(self, n: int, sem_derivadas: bool = False) -> list[str]:
         out = []
         for t in self.turnos[-n:]:
-            finais = [m["content"] for m in t if m["role"] == "assistant" and m.get("content")]
+            finais = [m["content"] for m in t if m["role"] == "assistant" and m.get("content")
+                      and not (sem_derivadas and m.get("_fatos"))]
             if finais:
                 out.append(finais[-1])
         return out
