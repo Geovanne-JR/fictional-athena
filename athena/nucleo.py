@@ -288,6 +288,14 @@ class Athena:
                 finally:
                     self._trava_memoria.release()
 
+    def _fonte_publicavel(self, f: dict) -> dict:
+        """F04.0 (revisão Codex): TODOS os campos publicados passam pelo Privacy Core; se a URL mudar ao ser
+        sanitizada (trazia dado protegido), o link é omitido — a fonte fica como texto, sem endereço."""
+        san = {k: (privacidade.sanitizar_saida(v, self.registro) if isinstance(v, str) else v) for k, v in f.items()}
+        if san.get("url") != f.get("url"):
+            san["url"] = ""
+        return san
+
     def _encerrar_transacao_orfa(self) -> None:
         """Interrupção (ex.: KeyboardInterrupt) entre o `BEGIN IMMEDIATE` de uma admissão/leitura e a atribuição
         do objeto que a libera: sem esse objeto, a transação ficaria aberta segurando o escritor. Só é chamada
@@ -377,7 +385,7 @@ class Athena:
         transação aberta (unidade de entrega = publicação ao dono, proposta do Codex); só então libera.
         Esquecimento confirmado antes não aparece; pedido durante espera a publicação. Indisponível ≠ vazia."""
         def fim(resposta: str, r: Resultado) -> Iterator[Evento]:
-            yield Evento("desfecho", r.evento())
+            yield Evento("desfecho", {**r.evento(), "operacao": "consultar"})
             yield Evento("texto", resposta)
         if not self.cfg.memoria_captura:
             yield from fim(RESPOSTA_CONSULTA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada"))
@@ -429,11 +437,11 @@ class Athena:
                           "pedido_misto" if self.cfg.memoria_captura else "memoria_desligada"))
 
     def _responder_captura(self, texto: str, resposta: str, r: Resultado, sinais, agora,
-                           marcador: str = MARCADOR_PEDIDO_DE_ANOTACAO) -> Iterator[Evento]:
+                           marcador: str = MARCADOR_PEDIDO_DE_ANOTACAO, operacao: str = "capturar") -> Iterator[Evento]:
         """O turno de captura não chama o modelo: desfecho, resposta fixa, histórico e (se ligado) diário
         sem o valor do fato. No histórico também fica só o marcador: o fato não volta ao modelo por ali
         (quem o traz de volta, se ligado, é a recuperação, pela barreira do armazém)."""
-        yield Evento("desfecho", r.evento())
+        yield Evento("desfecho", {**r.evento(), "operacao": operacao})   # F04.0: operação tipada (Codex)
         yield Evento("texto", resposta)
         self.memoria.adicionar_turno([{"role": "user", "content": marcador},
                                       {"role": "assistant", "content": resposta}])
@@ -507,7 +515,9 @@ class Athena:
         # F03.3: pedido de esquecer/corrigir, idem (decidido antes da captura: "esquece que..." não é anotação).
         manutencao = self._manter(texto, ctx)
         if manutencao is not None:
-            yield from self._responder_captura(texto, *manutencao, sinais, agora, MARCADOR_PEDIDO_DE_MANUTENCAO)
+            operacao = privacidade.decidir_manutencao(texto, ctx).tipo or "manter"   # "esquecer" | "corrigir"
+            yield from self._responder_captura(texto, *manutencao, sinais, agora, MARCADOR_PEDIDO_DE_MANUTENCAO,
+                                               operacao)
             return
         # F03.4: pedido de VER a memória (listar / de onde veio), idem; reconhecido = respondido aqui.
         consulta = privacidade.decidir_consulta_memoria(texto, ctx)
@@ -686,6 +696,12 @@ class Athena:
                     rodape = ""
                 if rodape:
                     yield Evento("texto", rodape)
+                    try:  # F04.0: mesma lista, estruturada (o rodapé em texto continua para clientes antigos)
+                        estruturadas = [self._fonte_publicavel(f) for f in fontes.estruturadas(filtro.exibido)]
+                    except Exception:  # noqa: BLE001
+                        estruturadas = []
+                    if estruturadas:
+                        yield Evento("fontes", estruturadas)
             retidas += filtro.retidas
             if filtro.falhou:
                 retidas.append("verificação")

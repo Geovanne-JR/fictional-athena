@@ -1,0 +1,56 @@
+/* F04.0 — HUD compacto. Paleta: noite + dourado (louros, eclipse) + ruivo. Sem fontes externas. */
+:root {
+  --fundo: #12141c; --painel: #1b1e29; --texto: #e9e6df; --suave: #9a9fb0;
+  --ouro: #d9b45a; --ruivo: #c8553d; --ok: #6cbf8a; --alerta: #e0a33a; --erro: #e06a5f; --borda: #2c3042;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--texto);
+       font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+.hud { width: 380px; max-width: 100vw; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.topo { display: flex; gap: 12px; align-items: center; }
+.avatar { width: 112px; height: 146px; flex: none; border-radius: 14px; overflow: hidden; background: var(--painel);
+          border: 1px solid var(--borda); transition: opacity .3s, filter .3s; }
+.avatar img, .avatar svg { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar.indisponivel { filter: grayscale(.85); opacity: .6; }
+.estado { min-width: 0; }
+.nome { font-size: 18px; font-weight: 600; letter-spacing: .3px; }
+.selo { font-size: 11px; color: var(--fundo); background: var(--ouro); border-radius: 8px; padding: 1px 6px; vertical-align: middle; }
+.fase { font-size: 15px; margin-top: 4px; }
+.sessao, .conclusao { color: var(--suave); font-size: 12px; }
+.conclusao.falhou, .conclusao.desconhecida { color: var(--alerta); }
+.bloco { background: var(--painel); border: 1px solid var(--borda); border-radius: 12px; padding: 8px 10px; }
+.bloco h2 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--ouro); }
+.bloco h2 small { text-transform: none; color: var(--suave); letter-spacing: 0; font-weight: 400; }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips li { font-size: 12px; border: 1px solid var(--borda); border-radius: 10px; padding: 2px 8px; }
+.chips li.on { border-color: var(--ok); color: var(--ok); }
+.chips li.off { color: var(--suave); }
+.chips li.real { border-color: var(--alerta); color: var(--alerta); }
+.lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.lista li.ok::before { content: "✓ "; color: var(--ok); }
+.lista li.incerto::before { content: "? "; color: var(--alerta); }
+.lista li.nao::before { content: "✕ "; color: var(--erro); }
+.lista li.info::before { content: "• "; color: var(--suave); }
+.lista:empty::after, .fontes:empty::after { content: "—"; color: var(--suave); }
+.fontes { margin: 0; padding-left: 20px; font-size: 13px; }
+.fontes a { color: var(--texto); }
+.fontes .meta { color: var(--suave); font-size: 11px; }
+.avisos { border-color: #4a3a22; }
+.avisos .lista li::before { content: "⚠ "; color: var(--alerta); }
+.entrada input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--borda);
+                 background: #0f1118; color: var(--texto); }
+.entrada input:focus { outline: 1px solid var(--ouro); }
+.controles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--suave); }
+.controles select, .controles button { background: var(--painel); color: var(--texto); border: 1px solid var(--borda);
+                                       border-radius: 8px; padding: 3px 8px; }
+.controles .acervo input { width: 150px; font-size: 11px; }
+.descricao, .evento { width: 100%; font-size: 12px; }
+.evento { font-family: ui-monospace, Consolas, monospace; color: var(--ouro); }
+/* modo discreto: só estado e indicadores essenciais */
+.hud.discreto .bloco:not(:first-of-type), .hud.discreto .entrada { display: none; }
+.hud.discreto .avatar { width: 56px; height: 73px; }
+.hud.sem-avatar .avatar { display: none; }
+/* preparação para animação futura: classes por fase e pose; respeita redução de movimento */
+.avatar.refletindo { animation: pulso 1.4s ease-in-out infinite; }
+@keyframes pulso { 50% { box-shadow: 0 0 0 3px rgba(217,180,90,.35); } }
+@media (prefers-reduced-motion: reduce) { .avatar.refletindo { animation: none; box-shadow: 0 0 0 2px var(--ouro); } }

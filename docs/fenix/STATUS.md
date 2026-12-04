@@ -5,19 +5,15 @@ O STATUS completo, com informações de operação e segurança, fica no dossiê
 | Item | Estado |
 |---|---|
 | Base | `dc4c8cd` (main, inalterada) · fundação homologada `73613e0` (`fenix/f01-fundacao`) |
-| **Esta branch** | `fenix/integracao` (só local, criada em `f6ac85a`): F03 + F02-lab por merge de 3 vias; **nada commitado** (aguarda o Gegê). Passagem para o Codex: `docs/fenix/TRANSICAO_CODEX.md` |
-| **F01.1 / F01.2** | Consolidadas (Bob 28/11: CONSOLIDAR, decisão 009). F01.2 r5 (corrida na troca para WAL) proposta, revisada pelo Codex, não auditada. |
-| **F02 v04.2** (personalidade) | Laboratório, integrada aqui; não homologada. |
-| **F02 piloto de pesquisa** | Bob (03/12): CORRIGIR, 0,302548 Bobcoin; condições resolvidas e achados menores corrigidos (decisão 010). **Teste real feito em 04/12**: 3 buscas, 6 efeitos, só DuckDuckGo e Ollama, sem bloqueador (§10 de `PESQUISA_WEB_F02.md`). Arquivo versionado continua `ativas = false`, `rede_real = false`. |
-| **F03.1** captura explícita | Codex APROVAR (29/11). Correção 04/12: chave derivada fora da classificação (recusava ~0,4% dos fatos ao acaso). Desligada por padrão (`[memoria] captura`). |
-| **F03.2** recuperação | Fronteira "entrega = despacho" (admissão `BEGIN IMMEDIATE` até o 1º evento do stream); Codex r3 APROVAR. **Não ligável pela config** até o Gegê ratificar a definição (F-ADR-006). |
-| **F03.3** esquecer/corrigir | Codex r3 APROVAR. Com a captura. |
-| **F03.4** Recall/Explain mínimo | "lista minhas anotações" / "explica a origem da anotação: X", pelo núcleo, sem o modelo; publicação sob a transação. Propostas independentes Claude × Codex; Codex r3 APROVAR. Com a captura. |
-| Interação F02 × F03 | Turno com fato: sem busca, sem ferramenta, chamadas descartadas; derivada não vira origem de fonte; config não contorna gate. Codex: 1 achado corrigido, 1 rejeitado com teste da premissa. |
-| **Suíte** (Windows, isolada, `scripts/isolamento/suite_isolada.ps1`) | **1383 aprovados, 0 falhas, 0 tentativas de rede externa** (04/12). Referências: fundação 838 · f02-lab 1158 · f03-memoria 1014. |
-| Auditoria do Bob da F03 | Pacote preparado (`checkpoints/auditoria-f03-memoria/`), **não executado**; precisa do Gegê (custo estimado 0,2–0,5 Bobcoin). |
-| Dados reais | **Nenhum.** Memória e pesquisa só com dados sintéticos. |
+| **Branches (enviadas em 04/12)** | `fenix/f02-lab` `4af16d5` · `fenix/f03-memoria` `942fe8d` · `fenix/integracao` `64ac0a2` (merge `3556056` = F02 + F03) · **`fenix/f04-hud`** (esta; F04.0 sobre a integração). Passagem para o Codex: `docs/fenix/TRANSICAO_CODEX.md` |
+| **F01.1 / F01.2** | **Homologadas** (Bob 28/11: CONSOLIDAR). F01.2 r5 revisada pelo Codex, entra na auditoria da F03. |
+| **F02 v04.2** (personalidade) | Experimental (laboratório). |
+| **F02 pesquisa** | Bob 03/12: CORRIGIR (0,302548 Bobcoin) → condições resolvidas, menores corrigidos; teste real 04/12 dentro do roteiro; encerramento: domínio de exemplo não é fonte, data futura de evento vai ao roteador. **Experimental; homologação pendente da conferência dos links pelo Gegê** (`HOMOLOGACAO_PESQUISA_F02.md`). Versionada desligada. |
+| **F03.1–F03.4** memória explícita | Código completo; Codex APROVAR em cada incremento. **F03.2 "entrega = despacho" ratificada pelo Gegê (04/12)**: a config lê `[memoria] recuperacao` (só `true`). **Experimental até a auditoria do Bob** (`checkpoints/auditoria-f03-final/`, árvore `3556056`, não executada) — só dados sintéticos; configs versionadas com a memória desligada. |
+| **F04.0** HUD (protótipo) | Projeção de presença em Python (`athena/presenca.py`) + HUD estático (`athena/web/hud.*`) tocando 12 roteiros SINTÉTICOS; contrato aditivo do núcleo (`fontes` estruturadas, `operacao` de memória). Propostas Claude × Codex (F-ADR-007); Codex r1/r2 REJEITAR → r3 APROVAR. **Experimental, não ligado ao servidor.** |
+| **Suíte** (`scripts/isolamento/suite_isolada.ps1`) | **1468 aprovados, 0 falhas, 0 tentativas de rede externa** (04/12, `fenix/f04-hud`). Integração `3556056`: 1423. |
+| Dados reais | **Nenhum.** |
 
 ## Próximos passos
-1. **Gegê:** ratificar (ou não) "entrega = despacho" (F03.2); autorizar commits/push de `fenix/f02-lab`, `fenix/f03-memoria` e `fenix/integracao`; homologar (ou não) a pesquisa fora do laboratório depois de abrir os links do teste real; autorizar a auditoria do Bob da F03 antes de qualquer dado real.
-2. **Codex (coordenação):** seguir `docs/fenix/TRANSICAO_CODEX.md` §11.
+1. **Gegê:** conferir os links da pesquisa (`docs/fenix/HOMOLOGACAO_PESQUISA_F02.md`); autorizar e rodar a auditoria do Bob da F03 (`checkpoints/auditoria-f03-final/executar-auditoria-bob-f03.ps1`, estimativa 0,2–0,5 Bobcoin); abrir o HUD (`athena/web/hud.html`) e dizer se a direção visual serve.
+2. **Codex (coordenação):** `docs/fenix/TRANSICAO_CODEX.md` §11.

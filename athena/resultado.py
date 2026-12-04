@@ -294,6 +294,21 @@ class FontesDoTurno:
             linhas.append(f"[{n}] {item['titulo'] or item['dominio']} — {_limpo(item['url'], 300)}{quando}")
         return "\n\nFontes (resultados da busca; páginas não abertas):\n" + "\n".join(linhas) if linhas else ""
 
+    def estruturadas(self, texto: str) -> list[dict]:
+        """F04.0 (contrato aditivo, revisão Codex): as MESMAS fontes do rodapé, com estrutura, para clientes
+        que exibem fontes sem interpretar o texto. Só resultados recebidos; a página não foi aberta."""
+        saida, vistos = [], set()
+        for n in self._refs_citadas(texto):
+            item = next((i for i in self._itens if i["ref"] == n), None)
+            if item is None or n in vistos:
+                continue
+            vistos.add(n)
+            saida.append({"ref": n, "titulo": item["titulo"] or item["dominio"], "site": item["dominio"],
+                          "url": _limpo(item["url"], 300), "publicada_em": item["data"] or "",
+                          "consultado_em": item["consultado_em"] or "", "origem": "resultado_de_busca",
+                          "pagina_aberta": False})
+        return saida
+
 
 class RetencaoDaRodada:
     """Fronteira de exibição (F01.1 r3, conservadora): nada do texto do modelo sai durante a

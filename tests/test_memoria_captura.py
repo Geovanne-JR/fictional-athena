@@ -149,7 +149,7 @@ def test_captura_grava_uma_vez_e_o_nucleo_responde_do_resultado(tmp_path):
     a = athena(tmp_path)
     texto, desfechos, contexto, _ = falar(a, PEDIDO)
     assert fatos(tmp_path) == [FATO]
-    assert desfechos == [{"nome": "memoria", "desfecho": "confirmado", "motivo": ""}]
+    assert desfechos == [{"nome": "memoria", "desfecho": "confirmado", "motivo": "", "operacao": "capturar"}]
     assert texto == nucleo.RESPOSTA_GRAVADA and contexto is None    # resposta do núcleo, sem o modelo
     assert a.memoria.mensagens()[-1]["content"] == nucleo.RESPOSTA_GRAVADA
 
@@ -215,7 +215,8 @@ def test_armazem_que_nao_abre_falha_sem_gravar(tmp_path, monkeypatch):
     monkeypatch.setattr(pe, "Armazem", lambda *a, **k: (_ for _ in ()).throw(pe.ErroArmazem("chave divergente")))
     a = athena(tmp_path)
     texto, desfechos, _, _ = falar(a, PEDIDO)
-    assert desfechos[0] == {"nome": "memoria", "desfecho": "falhou", "motivo": "armazem_indisponivel"}
+    assert desfechos[0] == {"nome": "memoria", "desfecho": "falhou", "motivo": "armazem_indisponivel",
+                            "operacao": "capturar"}
     assert texto == nucleo.RESPOSTA_FALHOU and a._arm is None
 
 

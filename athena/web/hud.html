@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- F04.0: protótipo SINTÉTICO. Sem rede (connect-src 'none'), sem câmera, microfone, tela ou automação. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self' file:; connect-src 'none'; img-src 'self' blob: data: file:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Athena — HUD (protótipo F04.0)</title>
+<link rel="stylesheet" href="hud.css">
+</head>
+<body>
+<main id="hud" class="hud" aria-live="polite">
+  <header class="topo">
+    <div id="avatar" class="avatar" role="img" aria-label="Avatar da Athena"></div>
+    <div class="estado">
+      <div class="nome">Athena <span class="selo" title="Protótipo com eventos sintéticos">protótipo</span></div>
+      <div id="fase" class="fase">—</div>
+      <div id="sessao" class="sessao">sessão: desconhecida</div>
+      <div id="conclusao" class="conclusao"></div>
+    </div>
+  </header>
+
+  <section class="bloco" aria-label="Capacidades e privacidade">
+    <h2>Capacidades <small>(configuradas, não atividade)</small></h2>
+    <ul id="capacidades" class="chips"></ul>
+  </section>
+
+  <section class="bloco" aria-label="Operações deste turno">
+    <h2>Neste turno</h2>
+    <ul id="operacoes" class="lista"></ul>
+  </section>
+
+  <section class="bloco" aria-label="Fontes">
+    <h2>Fontes <small>(resultados da busca; páginas não abertas)</small></h2>
+    <ol id="fontes" class="fontes"></ol>
+  </section>
+
+  <section class="bloco avisos" aria-label="Avisos">
+    <ul id="avisos" class="lista"></ul>
+  </section>
+
+  <section class="entrada">
+    <input id="campo" type="text" placeholder="Digite aqui (demonstração: nada é enviado)" autocomplete="off">
+  </section>
+
+  <footer class="controles" aria-label="Controles do protótipo">
+    <select id="roteiro" aria-label="Roteiro sintético"></select>
+    <button id="tocar" type="button" title="Reproduzir">▶</button>
+    <button id="passo" type="button" title="Próximo evento">⏭</button>
+    <button id="reiniciar" type="button" title="Reiniciar">↺</button>
+    <label><input id="discreto" type="checkbox"> discreto</label>
+    <label><input id="semavatar" type="checkbox"> ocultar avatar</label>
+    <label class="acervo" title="Escolha PNGs do acervo local (neutra, acolhedora, foco, curiosa). Nada é enviado nem copiado.">
+      acervo local <input id="acervo" type="file" accept="image/png,image/gif,image/webp" multiple>
+    </label>
+    <div id="descricao" class="descricao"></div>
+    <div id="evento" class="evento"></div>
+  </footer>
+</main>
+<script src="hud_replays.js"></script>
+<script src="hud.js"></script>
+</body>
+</html>
