@@ -64,12 +64,26 @@ function svgAvatar(pose) {
 
 // ── acervo local (opcional): o dono escolhe os PNGs; ficam só na memória do navegador (URLs de objeto) ──
 const acervo = {};
+// Nome com a pose (neutra/acolhedora/foco/curiosa) → aquela pose; imagem sem pose no nome → vale para as poses
+// que ficarem sem imagem (uma foto só já troca o avatar inteiro). Mostra o que foi carregado (teste do Gegê, 05/12).
 function carregarAcervo(arquivos) {
-  Object.keys(acervo).forEach(function (k) { URL.revokeObjectURL(acervo[k]); delete acervo[k]; });
+  const urls = new Set(Object.values(acervo));
+  urls.forEach(function (u) { URL.revokeObjectURL(u); });
+  Object.keys(acervo).forEach(function (k) { delete acervo[k]; });
+  let generica = null;
   Array.from(arquivos).forEach(function (f) {
+    if (!/^image\//.test(f.type)) return;
     const nome = f.name.toLowerCase();
-    POSES.forEach(function (pose) { if (nome.includes(pose) && !acervo[pose]) acervo[pose] = URL.createObjectURL(f); });
+    const poses = POSES.filter(function (pose) { return nome.includes(pose); });
+    if (!poses.length) { if (!generica) generica = URL.createObjectURL(f); return; }
+    const url = URL.createObjectURL(f);
+    poses.forEach(function (pose) { if (!acervo[pose]) acervo[pose] = url; });
   });
+  if (generica) POSES.forEach(function (pose) { if (!acervo[pose]) acervo[pose] = generica; });
+  const mapeadas = POSES.filter(function (p) { return acervo[p]; });
+  $("descricao").textContent = mapeadas.length
+    ? "Acervo local carregado (só neste navegador; nada foi copiado): " + mapeadas.join(", ") + "."
+    : "Nenhuma imagem reconhecida no acervo escolhido.";
 }
 
 // ── desenho ──
