@@ -32,7 +32,9 @@ _LISTAS = ("pedido_busca", "pedido_leitura", "determinantes", "negacoes", "verbo
            "exclusoes_de_escopo", "referencias_indeterminadas")
 # F03 (revisão): listas da memória são OPCIONAIS no recurso. Ausentes → vazias (captura e recuperação
 # ficam indisponíveis, o resto do turno segue igual); presentes e malformadas → recurso inválido.
-_LISTAS_OPCIONAIS = ("pedido_anotacao", "fatos_comuns", "temas_sensiveis", "recusas_de_memoria")
+_LISTAS_OPCIONAIS = ("pedido_anotacao", "fatos_comuns", "temas_sensiveis", "recusas_de_memoria",
+                     # F09.2 (experimental): sinais de COMPETÊNCIA (só escolhem o tom da ajuda; nada autorizam)
+                     "sinais_programacao", "sinais_estudos", "sinais_planejamento")
 _PONTUACAO_CLAUSULA = frozenset(".;!?\n")
 URL = r"https?://[^\s<>\"'«»“”]*[^\s<>\"'«»“”.,;:!?)\]}]"
 _TOKEN = re.compile(rf"(?P<url>{URL})|\w+(?:[-'’]\w+)*|[^\w\s]|\n", re.I)

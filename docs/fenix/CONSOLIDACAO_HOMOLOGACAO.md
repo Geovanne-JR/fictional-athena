@@ -1,0 +1,75 @@
+# Consolidação e homologação — mapa dos diferenciais e estratégia econômica (05/12/2026)
+
+**Nada aqui executa o Bob.** O documento serve para o Gegê decidir quando e quanto gastar. Pacotes anteriores preservados: `checkpoints/auditoria-consolidada/` (árvore `f6d7270`; entrada de 307.261 bytes, SHA-256 `4AD391F9…5999`, script pronto) e as entradas das auditorias F01/F02.
+
+## 1. Auditorias até aqui
+| Rodada | Árvore | Veredito | Custo | Situação |
+|---|---|---|---|---|
+| Bob F01 (decisão 009) | fundação (`73613e0`) | CONSOLIDAR | 0,192 Bobcoin | **homologada** |
+| Bob F02 pesquisa (decisão 010) | `f02-lab`, antes das correções | CORRIGIR | 0,303 Bobcoin | condições resolvidas; teste real feito; **homologação pendente da conferência dos links** |
+| Pacote consolidado | `f6d7270` (memória F03 + pesquisa pós-auditoria + servidor/HUD F04.1) | — | estimativa 0,3–0,6 | **pronto, NÃO executado** |
+
+## 2. Mapa por área (o que existe depois de cada pacote)
+Regra do AGENTS.md: Bob **obrigatório** para entrega que toque rede, segredos, servidor ou ferramentas do sistema; o resto aceita revisão independente (Codex) e suíte.
+
+| Área | Onde | Dentro do pacote `f6d7270`? | Diferenciais posteriores | Gatilho AGENTS (Bob obrigatório?) | Revisões já feitas |
+|---|---|---|---|---|---|
+| Pesquisa (F02) | `rede.py`, `ferramentas.py`, `resultado.py` | sim | só o verificador ganhou as categorias `tarefa` e `codigo` (resultado/léxico) | rede: **sim**, coberto pelo pacote; o delta do verificador é baixo risco | Codex em cada incremento |
+| Memória (F03) | `persistencia.py`, `privacidade.py`, `nucleo.py` | sim (esquema v3) | **esquema v4 + migração**; `verificar()`; `recibos`; canal do texto no núcleo | segredos (chave HMAC, tombstones): **sim** | Codex F07 (2 rodadas) |
+| Servidor e HUD (F04) | `servidor.py`, `web/hud.*`, `presenca.py` | sim | `presenca` (campos `fala*`); HUD: acervo local (`ac84faa`); o servidor **não mudou** | servidor: **sim**, coberto pelo pacote; o delta não toca o servidor | Codex F04/F05 |
+| Voz (F05) | `voz.py`, `cerebro.Evento.canal` | não | tudo | ferramenta do sistema (`winsound`, arquivo temporário): **sim, quando for ligada ao serviço** (hoje não está) | Codex (proposta + revisão) |
+| Reações | `reacoes.py`, manifesto | não | tudo | não (lê arquivos do acervo: entra com o servidor, quando ele servir arquivos) | Codex |
+| Ariadne (F07) | `ariadne.py`, `persistencia.py` (v4), `nucleo.py` | não | tudo | segredos (armazém): **sim** | Codex (proposta + 2 revisões) |
+| Autoconhecimento | `autoconhecimento.py` | não | tudo | não (só leitura de config/registro) | Codex |
+| Intuition/Sentinela (F08 v0) | `iniciativa.py` | não | tudo | não hoje (sem fonte real); **sim** quando a 1ª fonte real existir | Codex |
+| Athena Code (F09) | `codigo.py` | não | tudo | lê o sistema de arquivos (segredos, ferramentas do sistema): **sim, antes de qualquer integração** | Codex (proposta + revisão) |
+| Competências (F09.2) | `competencias.py`, `roteador.py`, léxico | não | tudo | não (só texto no `[contexto]`, sem permissão) | Codex |
+
+## 3. Estratégia econômica (recomendação)
+**A (recomendada): 2 rodadas, nesta ordem.**
+1. Rodar o **pacote consolidado `f6d7270` como está**: já foi montado e conferido por hash. Estimativa 0,3–0,6 Bobcoin. Ele cobre os três itens que bloqueiam o uso real: memória F03, pesquisa e servidor.
+2. Montar **um pacote DELTA `f6d7270 → árvore final`** só com os arquivos que disparam a regra do AGENTS:
+   - `persistencia.py` (v4), `ariadne.py`, o diff do `nucleo.py` e do `config.py`;
+   - `codigo.py`, se o Gegê quiser homologar o Code;
+   - `voz.py`, só quando a voz for ligada ao serviço.
+
+   O recorte atual tem ~93 KB (o consolidado tinha 307 KB, ou seja, cerca de 1/3), com estimativa de 0,15–0,3 Bobcoin. As correções que a rodada 1 pedir entram ANTES da 2, que as confere junto.
+
+As áreas sem gatilho (autoconhecimento, reações, competências, iniciativa sem fonte) ficam com a revisão do Codex já feita mais a suíte. Elas só sobem para homologado com o "ok" do Gegê, nunca automaticamente.
+
+**B (alternativa): 1 pacote consolidado novo na árvore final.** São ~500 KB numa rodada só (estimativa 0,6–1,0 Bobcoin). Tem duas desvantagens: descarta o pacote `f6d7270` já conferido, e mistura o que é homologável agora com o experimental. Não recomendada.
+
+**C (não recomendada): uma rodada por área (5 a 6).** Paga o custo fixo de cada rodada (contexto e instruções) várias vezes.
+
+Critério de encerramento de cada rodada (igual ao do TRANSICAO §12): veredito CONSOLIDAR, ou cada achado bloqueador/importante reproduzido por teste e corrigido (os rejeitados com motivo), mais a suíte isolada verde e o registro em `docs/decisoes/`.
+
+## 4. Migração do SQLite para a versão 4: riscos e procedimentos
+**O que a migração faz:** ao abrir um banco v3, cria `tarefas`, `tarefa_campos` e `recibos` e grava a versão 4. Tudo isso acontece na MESMA transação `BEGIN IMMEDIATE` da abertura. Testes:
+- `test_migracao_backup.py`: uma queda no meio deixa o banco em v3 intacto, e a reabertura migra; o tombstone continua valendo.
+- `test_ariadne.py`: dados preservados e versão desconhecida recusada.
+
+| Risco | Efeito | Mitigação |
+|---|---|---|
+| **Volta para código antigo** | um banco v4 não abre no código homologado `73613e0` (falha fechada, "versão desconhecida") | backup ANTES da 1ª abertura com o código novo; para voltar, restaurar o backup v3 |
+| Backup só do `.db` | perde o que ainda está no `-wal` | `scripts/memoria/backup_armazem.py` usa a API de backup do SQLite (instantâneo consistente) |
+| Backup sem `chave.hmac` | o armazém RECUSA abrir; os tombstones não podem ser conferidos | o script copia os dois arquivos e confere; teste prova a recusa sem a chave |
+| **Restaurar backup anterior a um esquecimento** | **ressuscita o que foi esquecido** (privacidade) | o manifesto do backup registra a data e a contagem de tombstones; depois de restaurar, repetir os "esquece que…" feitos desde aquela data; evitar backups antigos guardados sem necessidade |
+| Backups fora do `secure_delete` | cópias antigas guardam valores já esquecidos | guardar fora do repositório, em pasta privada; apagar backups superados; o limite já está declarado (F-ADR-002: sem apagamento físico garantido em backups) |
+| Duas versões do código abertas ao mesmo tempo | o código antigo recusa abrir (sem corrupção) | fechar a Athena antes de trocar de branch/worktree |
+
+**Procedimento (antes de usar dados reais e antes de qualquer migração):**
+1. Fechar a Athena (terminal e servidor).
+2. `python scripts\memoria\backup_armazem.py <pasta_dados>\memoria <pasta_privada_fora_do_repo>`.
+3. Conferir: `python scripts\memoria\backup_armazem.py --conferir <pasta_do_backup>` (integridade `ok`, versão, contagens, hashes).
+4. Abrir com o código novo (migra) e rodar `Armazem.verificar()` (sem problemas).
+
+**Restauração:** fechar a Athena, substituir `memoria.db` e `chave.hmac` **juntos**, apagar `memoria.db-wal` e `memoria.db-shm` antigos, conferir com `--conferir`, abrir e reaplicar os esquecimentos posteriores à data do backup.
+
+## 5. O que falta para homologar cada item
+| Item | Falta |
+|---|---|
+| Memória F03 + servidor/HUD F04.1 + pesquisa | rodada 1 (pacote `f6d7270`) e o "ok" do Gegê; a pesquisa exige também a conferência dos links |
+| Esquema v4 + Ariadne | rodada 2 (delta) + "ok" |
+| Voz | escolha do motor (benchmark) + ligação ao serviço + Bob (delta) |
+| Athena Code | autorização por escopo de arquivo na política + integração + Bob |
+| Autoconhecimento, reações, competências, iniciativa sem fonte | "ok" do Gegê sobre a revisão do Codex e a suíte (sem gatilho de Bob) |

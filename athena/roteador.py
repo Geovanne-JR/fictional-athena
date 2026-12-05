@@ -164,6 +164,34 @@ def exclusoes(analise: AnaliseLexical) -> Exclusoes:
     return Exclusoes(tuple(trechos), indeterminada)
 
 
+COMPETENCIAS = ("conversa", "pesquisa", "programacao", "estudos", "planejamento")
+
+
+def competencia_candidata(analise: AnaliseLexical) -> str:
+    """F09.2 (experimental, F-ADR-011): qual competência DESCREVE melhor o pedido — só o tom/estrutura da ajuda.
+    NÃO é permissão nem intenção de ação: não muda ferramentas, efeitos, memória nem a política (Codex/Claude).
+    Determinística: pesquisa = pedido de busca INEQUÍVOCO; senão, a lista do léxico com mais ocorrências (empate
+    ou citação/hipótese na mensagem → "conversa")."""
+    if not analise.disponivel or not analise.completa or not analise.tokens:
+        return "conversa"
+    if any(e.tipo in (TipoEvidencia.CITACAO, TipoEvidencia.HIPOTESE) for e in analise.evidencias):
+        return "conversa"                      # pedido citado/hipotético não define o modo de ajudar
+    if any(i.tipo == TipoIntencao.BUSCAR and i.inequivoca for i in intencoes_candidatas(analise)):
+        return "pesquisa"
+    # Conta POR CLÁUSULA: uma expressão não casa atravessando pontuação/"mas" (revisão Codex)
+    clausulas: dict[int, list[str]] = {}
+    for t in analise.tokens:
+        clausulas.setdefault(t.clausula, []).extend(p for p in t.forma.split() if any(c.isalnum() for c in p))
+    contagem = {}
+    for nome in ("programacao", "estudos", "planejamento"):
+        exprs = _lista(analise.recursos, f"sinais_{nome}")
+        contagem[nome] = sum(1 for palavras in clausulas.values() for e in exprs for k in range(len(palavras))
+                             if tuple(palavras[k:k + len(e)]) == e)
+    melhor = max(contagem.values())
+    vencedoras = [n for n, c in contagem.items() if c == melhor]
+    return vencedoras[0] if melhor > 0 and len(vencedoras) == 1 else "conversa"
+
+
 def intencoes_candidatas(analise: AnaliseLexical) -> tuple[IntencaoCandidata, ...]:
     if not analise.disponivel or not analise.completa or not analise.tokens:
         return ()

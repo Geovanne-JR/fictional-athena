@@ -1,139 +1,191 @@
-# Transição para o Codex — Athena Fênix (estado do Claude, atualizado em 05/12/2026)
+# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026)
 
-Documento de passagem: o Codex deve conseguir continuar daqui **sem reinvestigar** o projeto nem depender da memória de sessões do Claude. Regras gerais: `AGENTS.md`. Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`.
+Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## 1. Branches, commits e árvores de trabalho
-Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. **Commits e pushes de 04/12 autorizados pelo Gegê**; hashes remotos conferidos com `git ls-remote`. Nunca merge na `main`, nunca force push.
+Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches `fenix/*`, sob a autorização vigente do Gegê; hashes remotos conferidos com `git ls-remote`. **Nunca** merge na `main`, force push ou reescrita de histórico publicado.
 
 | Branch | Commit | Worktree | Conteúdo | Status |
 |---|---|---|---|---|
 | `main` | `dc4c8cd` | — | base antiga | intocada |
-| `fenix/f01-fundacao` | `73613e0` | `fictional-athena` | F01.1 + F01.2 r4 | **homologada** |
-| `fenix/f02-lab` | `4af16d5` | `athena-f02-lab` | v04.2 + piloto de pesquisa + menores do Bob + teste real | experimental (há arquivos P47 NÃO rastreados nessa worktree: pertencem a `fenix/f02-lab-p47`) |
+| `fenix/f01-fundacao` | `73613e0` | `fictional-athena` (tem o venv) | F01.1 + F01.2 r4 | **homologada** (Bob CONSOLIDAR) |
+| `fenix/f02-lab` | `4af16d5` | `athena-f02-lab` | personalidade v04.2 + piloto de pesquisa + correções do Bob + teste real | experimental (há 4 arquivos P47 NÃO rastreados nessa worktree: pertencem a `fenix/f02-lab-p47`) |
 | `fenix/f02-lab-p47` | `337e0ae` | — | identidade P47 | experimental, fora da integração |
 | `fenix/f03-memoria` | `942fe8d` | `athena-f03-memoria` | F01.2 r5 + F03.1–F03.3 | experimental |
-| `fenix/integracao` | `64ac0a2` | — | merge `3556056` (f02-lab + f03) + F03.4 + encerramento F02/F03 + ratificação F03.2 | experimental; código idêntico a `3556056` (o `64ac0a2` só acrescenta documentação), validado com 1423; a auditoria passou para `f04-hud` |
-| `fenix/f04-hud` | `f6d7270` (+ documentação `6b5d055` + correção do acervo do HUD `ac84faa`) | `athena-integracao` | integração + F04.0 + F04.1 (HUD ligado ao servidor) + investigação F05 | experimental; **árvore da auditoria consolidada = `f6d7270`** (não mexer) |
-| `fenix/f05-voz` | `5bf8a30` | `athena-f05-voz` | a partir de `ac84faa`: arquitetura experimental da voz (F05.0-arq), contrato de reações, benchmark preparado, desempenho | experimental (código de voz NÃO ligado ao servidor/terminal) |
+| `fenix/integracao` | `64ac0a2` | — | merge `3556056` (f02-lab + f03) + F03.4 + encerramentos | experimental |
+| `fenix/f04-hud` | `ac84faa` | `athena-integracao` | F04.0/F04.1 (HUD + servidor) + investigação F05 + acervo do HUD | **`f6d7270` = árvore do pacote consolidado do Bob (não mexer)** |
+| `fenix/f05-voz` | `5bf8a30` | `athena-f05-voz` | voz experimental, reações, benchmark preparado, desempenho, portão de iniciativa | experimental, desligado |
+| `fenix/f07-ariadne` | `ad0107c` | `athena-f07-ariadne` | Ariadne (tarefas), autoconhecimento, iniciativa por tarefas, **esquema v4** | experimental, desligado |
+| `fenix/f09-code-especialistas` | ver `git log -1` | `athena-f09` | Athena Code somente leitura (isolado), competências, backup/migração, cenários cotidianos, consolidação, esta transição | experimental, desligado |
 
-| `fenix/f07-ariadne` | ver `git log -1 fenix/f07-ariadne` | `athena-f07-ariadne` | a partir de `5bf8a30`: Ariadne (tarefas), autoconhecimento, iniciativa por tarefas, investigação da carga a frio | experimental, desligado por padrão; **toca o armazém (esquema v4)** |
+Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas`. **A árvore mais recente é a `f09`; toda nova fatia parte dela.**
 
-Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne`. Tudo depois de `f6d7270` está listado em `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`.
+## 2. Arquitetura atual
+- **Núcleo** `athena/nucleo.py` (`Athena._turno`), na ordem:
+  1. aprender proteção;
+  2. contexto imutável do turno (`privacidade.abrir_turno`);
+  3. **[F07] tarefas** (`_tarefa`) e **autoconhecimento**;
+  4. manutenção da memória (F03.3), consulta (F03.4) e captura (F03.1);
+  5. recuperação (F03.2);
+  6. **[F09.2] diretiva de competência** no `[contexto]`;
+  7. busca automática (F02);
+  8. rodadas do modelo (`_conversar_admitido`, F03.2 "entrega = despacho");
+  9. retenção e verificação da saída (`RetencaoDaRodada`, `FontesDoTurno`) e histórico.
 
-## 2. Arquitetura atual (o que existe e onde)
-- **Núcleo** `athena/nucleo.py` (`Athena._turno`): emite `Evento`s, nunca imprime. Ordem de um turno: Privacy Core aprende proteção → contexto imutável do turno (`privacidade.abrir_turno`, com `PoliticaTurno` do piloto) → manutenção da memória (F03.3) → captura (F03.1) → recuperação (F03.2, se ligada) → busca automática (F02, só sem fato em jogo) → rodadas com o modelo via `_conversar_admitido` → retenção/verificação da saída (`RetencaoDaRodada`, `FontesDoTurno`) → histórico.
-- **Privacy Core** `athena/privacidade.py`: reconhecimento/sanitização, `decidir_captura`, `decidir_manutencao`, `selecionar_relevantes`, `bloco_de_fatos`, `recusa_memoria`, `PoliticaTurno`/`Vigencia`/`DiarioDeEfeitos`.
-- **Lexicon** `athena/lexico.py` + `athena/recursos/lexico_pt_br.json` (só evidência linguística; nada aqui autoriza).
-- **Rede** `athena/rede.py`: única porta de efeito externo `_admitir` (teto por turno, tipo de efeito liberado, vigência); transporte restrito do piloto (`DESTINOS_HTTPS`, `liberar_endereco_de_busca`, `tentativa_https`).
-- **Ferramentas** `athena/ferramentas.py`: registro `@ferramenta`, executor com recusa de capacidade não autorizada; piloto `_buscar_piloto` → `_buscar_https` → `_post_restrito` (httpx, sem proxy, sem redirecionamento, IP aprovado, TLS verificado, tetos de bytes e prazo).
-- **Resultado** `athena/resultado.py`: `Resultado`/`Desfecho` tipados, Outcome Verifier (`verificar_afirmacoes`, `EXIGE`), `FontesDoTurno` (fontes numeradas só de resultados confirmados).
-- **Persistência** `athena/persistencia.py` (`Armazem`, SQLite WAL, F-ADR-002 I1–I8): `gravar_fato`, `esquecer_fato`, `corrigir_fato`, `entregar_relevantes`, `admitir_entrega`/`AdmissaoDeEntrega`, tombstones HMAC, obrigação de limpeza física.
-- **Memória curta** `athena/memoria.py` (`MemoriaCurta`): marca `_fatos` = pares (id, digest) nas mensagens derivadas; `redigir_derivadas`, `para_modelo(sem_derivadas)`.
-- **Voz (F05, experimental)** `athena/voz.py`: `Voz` (fila limitada, um consumidor, geração/cancelamento, avisos ordenados em thread própria), `AdaptadorDeFala` (lista de permissão por `Evento.canal`), `preparar_fala` (só remove), `SintetizadorSimulado`/`SintetizadorDeTons`, `ReprodutorSimulado`/`ReprodutorWindows` (winsound). Não ligada ao servidor/terminal.
-- **Reações (F04/F05, experimental)** `athena/reacoes.py` + `athena/recursos/reacoes_manifesto.json` + `docs/fenix/CONTRATO_REACOES.md`: IDs estáveis, `Diretor` (prioridade, pulsos, ponte de fala), manifesto com caminhos validados. A projeção (`presenca.py`) ganhou `fala`/`fala_desfecho`/`fala_motivo`.
-- **Ariadne (F07, experimental)** `athena/ariadne.py`: `decidir_tarefa` (gramática da mensagem inteira; relato, pergunta, misto, condicional e embutido são reconhecidos e recusados com motivo) + `Tarefas` (extensão do `Armazem`: tabelas `tarefas`, `tarefa_campos`, `recibos` no esquema v4). Núcleo: `_tarefa` antes da memória, eventos `operacao` + `desfecho` + texto canal `memoria`.
-- **Autoconhecimento** `athena/autoconhecimento.py`: `inventario`, `pergunta_de_capacidade`, `responder`, `fases_de_operacao`.
-- **Iniciativa (F08 v0, prova de conceito)** `athena/iniciativa.py`: `PortaoDeIniciativa` (admitir → proxima → apresentar como barreira; vigente/dispensar/agora_nao/pare), `Contexto.do_quadro`. Só sinais sintéticos; F-ADR-009.
-- **Personalidade v04.2**: `config/persona_v042.md` + diretivas em `athena/prompt.py`/`athena/estado.py` (`personalidade = "v042"` na config de laboratório).
+  Os turnos de memória, tarefas e autoconhecimento são respondidos SEM o modelo. Os eventos carregam `canal` (resposta | rodape | memoria | resposta_memoria) e `operacao` (solicitada/iniciada).
+- **Privacy Core** `privacidade.py`; **Lexicon** `lexico.py` + `recursos/lexico_pt_br.json` (versão `…+f07-…-t1+f09-…-c2`); **Cognitive Router** `roteador.py` (intenções candidatas + `competencia_candidata`).
+- **Rede** `rede.py` (portão único) e **ferramentas** `ferramentas.py` (piloto de busca restrito).
+- **Resultado** `resultado.py`: `Resultado`/`Desfecho`; verificador `EXIGE` com as categorias busca, leitura, web, pc, escrita, manutencao, **tarefa**, **codigo**.
+- **Persistência** `persistencia.py` (SQLite único, esquema **v4**): fatos, origens, tombstones, limpeza física, **tarefas, tarefa_campos, recibos**.
+- **Ariadne** `ariadne.py`, **autoconhecimento** `autoconhecimento.py`, **competências** `competencias.py`, **Athena Code** `codigo.py` (isolado).
+- **Presença/HUD** `presenca.py` (com `fala*`), `web/hud.*`, `servidor.py` (sem mudança desde `f6d7270`).
+- **Voz** `voz.py` (não ligada), **reações** `reacoes.py` + manifesto, **iniciativa** `iniciativa.py` (sem fonte real).
 
-## 3. Decisões vigentes
+## 3. Decisões vigentes e propostas
 | Decisão | Estado |
 |---|---|
-| 001–010 (`docs/decisoes/`) | vigentes; 009 = Bob F01 (CONSOLIDAR); 010 = Bob F02 (CORRIGIR → condições resolvidas, teste real feito) |
-| F-ADR-002 persistência canônica | **aprovada pelo Gegê** |
-| F-ADR-001/003/004/005 e F-ADR-006 (captura, recuperação, manutenção, Recall) | propostas usadas no código; a ratificação formal do conjunto vem com a auditoria consolidada (o ponto "entrega = despacho" da F-ADR-006 JÁ foi ratificado em 04/12) |
-| F03.2 "entrega = despacho" (F-ADR-006) | **ratificada pelo Gegê em 04/12**, com condições conferidas uma a uma; a config lê `[memoria] recuperacao` (só `true`) |
-| F-ADR-007 HUD/presença (F04.0/F04.1) | proposta; projeção em Python por conexão, apresentação só desenha; presença por assinatura; sessão/turno reservados sob a trava |
-| F-ADR-008 voz e reações (F05.0-arq) | proposta (Claude × Codex comparados; revisão do Codex com achados corrigidos e 1 rejeitado com prova, 1 adiado) |
-| F-ADR-010 Ariadne + autoconhecimento | proposta (Claude × Codex comparados; revisão diferencial com 2 bloqueadores corrigidos) |
-| F-ADR-009 portão de iniciativa + contratos de Ariadne e autoconhecimento | proposta (Claude × Codex comparados; escolhas do Codex adotadas na maioria) |
-| F03.2 fases da entrega | documentadas no F-ADR-006 (ordenação, montagem, envio, recebimento, 1º sinal, indeterminada); só eventos do RECEPTOR soltam a admissão |
+| 001–010 (`docs/decisoes/`) | vigentes (009 = Bob F01 CONSOLIDAR; 010 = Bob F02 CORRIGIR → resolvida) |
+| F-ADR-002 persistência canônica | aprovada |
+| F03.2 "entrega = despacho" (F-ADR-006) | ratificada em 04/12 |
+| F-ADR-001/003/004/005/006 | propostas usadas no código; a ratificação vem com a auditoria consolidada |
+| F-ADR-007 HUD/presença | proposta |
+| F-ADR-008 voz + reações | proposta (Claude × Codex + revisão) |
+| F-ADR-009 portão de iniciativa | proposta (Claude × Codex) |
+| F-ADR-010 Ariadne + autoconhecimento | proposta (Claude × Codex + 2 revisões) |
+| F-ADR-011 especialistas + Athena Code | proposta (Claude × Codex + revisão) |
 
-## 4. Invariantes e quem os garante
-| Invariante | Componente responsável | Teste que prova |
+**Divergências Claude × Codex (registradas em cada F-ADR):**
+- **Aceito do Codex, em resumo:** permissão preservada nas competências; v4 com migração; proveniência por campo; recibo por operação; prioridade de reações; urgência sem furar frequência; handle final no Code.
+- **Mantido do Claude, com motivo:** apagar tarefa sem tombstone (a tabela é da F03); apagar tarefa concluída (direito de esquecer); migração ao abrir o armazém (infraestrutura); módulo Code isolado em vez de `@ferramenta` (falta autorização por escopo).
+
+## 4. Invariantes e testes
+| Invariante | Responsável | Teste |
 |---|---|---|
-| Nenhum efeito externo sem turno vigente, diário e tipo liberado; teto por turno | `rede._admitir` + `Vigencia.iniciar_tentativa` | `test_piloto_pesquisa`, `test_f011_r3/r4`, `test_bob_f02_menores` |
-| Piloto só fala com `html.duckduckgo.com:443` no IP resolvido pelo portão, TLS verificado, sem proxy/redirecionamento | `rede.DESTINOS_HTTPS`, `ferramentas._post_restrito` | `test_transporte_restrito` |
-| Nada anotado sem pedido explícito e atual; sem tema sensível/dado protegido | `privacidade.decidir_captura` + `Armazem._classificar` | `test_memoria_captura` |
-| Confirmação ("Anotado", "Esqueci", "Corrigido") só pelo `Resultado` ou por evidência DESTA operação | `Athena._capturar`/`_manter` | `test_memoria_captura`, `test_memoria_manutencao` |
-| Esquecimento confirmado antes do despacho → fato não vai ao modelo; esquecimento durante o despacho espera o 1º sinal; nada é "revogado" retroativamente | `Armazem.admitir_entrega` (`BEGIN IMMEDIATE`) + `Athena._conversar_admitido` | `test_memoria_entrega` (E1–E6 + revisão) |
-| Esquecido não volta (tombstone HMAC), inclusive por correção | `Armazem.gravar`/`corrigir_fato` | `test_memoria_manutencao`, `test_persistencia*` |
-| Turno com fato em jogo: sem ferramentas, sem busca, chamadas do modelo descartadas; fato nunca vira consulta | `Athena._turno` (`com_fatos`, `ferramentas_turno`) | `test_memoria_entrega`, `test_integracao_f02_f03` |
-| Derivada de fato não vira origem de fonte nem consulta de busca | `_turno` (`FontesDoTurno` sem `_fatos`; `ultimas_respostas(sem_derivadas=True)`) | `test_integracao_f02_f03` |
-| Consulta à memória (F03.4) só com pedido explícito; publicada sob a transação; valores fora do histórico/diário; Explain exato | `privacidade.decidir_consulta_memoria`, `Armazem.ler_memoria`, `Athena._consultar_memoria` | `test_memoria_consulta` |
-| Interrupção nunca deixa `BEGIN IMMEDIATE` aberto | `AdmissaoDeEntrega.liberar`, `Athena._encerrar_transacao_orfa` | `test_memoria_entrega`, `test_memoria_consulta` |
-| HUD só mostra o que o núcleo confirmou; quadro sem texto da conversa, valores de memória ou argumentos; turno/seq validados; sem rede/dispositivos | `athena/presenca.py` (projeção), `athena/web/hud.js` (só desenho) | `test_presenca_hud` |
-| Voz só fala texto aprovado com `canal="resposta"` do turno atual; rodapé/memória/derivada de fato nunca (frase fixa); novo turno/interrupção/silêncio/queda invalidam a geração; falha no meio descarta o resto; "falando" só com o reprodutor | `athena/voz.py` (`Voz`, `AdaptadorDeFala`), `Evento.canal` no núcleo | `test_voz`, `test_voz_adaptador`, `test_voz_revisao` |
-| Reação só por evidência (anúncio de ferramenta não celebra); prioridade erro > áudio > pulso > fase > intenção > neutra; manifesto não sai da raiz | `athena/reacoes.py` | `test_reacoes`, `test_voz_revisao` |
-| Iniciativa: sem consentimento vigente nada entra; revogação limpa fila e tela; silêncio/horário quieto/contexto valem para qualquer prioridade; cota contada na apresentação, que revalida tudo | `athena/iniciativa.py` | `test_iniciativa` (+ mutações) |
-| Tarefa só muda por pedido explícito e inequívoco (relato, pergunta, misto, condicional → recusa com motivo); mesmo armazém e proteção da F03; valores fora do modelo, da voz, do histórico e do diário; confirmação só com `Resultado` + evidência `tarefa`; confirmação perdida conferida por recibo | `athena/ariadne.py`, `nucleo._tarefa`, `resultado.EXIGE["tarefa"]` | `test_ariadne`, `test_f07_revisao`, `test_integracao_f07` (+ mutações) |
-| Autoconhecimento não promete: eixos independentes; "desconhecida" nunca vira "disponível" | `athena/autoconhecimento.py` | `test_autoconhecimento`, `test_f07_revisao` |
-| Configuração nunca contorna gate | `config.carregar` (recuperação só com `[memoria] recuperacao = true` booleano; configs versionadas com a memória desligada; capacidades fora do 1º recorte descartadas) | `test_integracao_f02_f03`, `test_memoria_recuperacao` |
+| Efeito externo só com turno vigente, diário e tipo liberado | `rede._admitir`, `Vigencia` | `test_piloto_pesquisa`, `test_f011_r3/r4`, `test_bob_f02_menores` |
+| Nada anotado sem pedido explícito; nada sensível/protegido | `privacidade.decidir_captura`, `Armazem._classificar` | `test_memoria_captura` |
+| Esquecido não volta (tombstone), inclusive por correção | `Armazem` | `test_memoria_manutencao`, `test_persistencia*` |
+| "Entrega = despacho"; nunca "revogado" retroativo | `admitir_entrega`, `_conversar_admitido` | `test_memoria_entrega` |
+| Migração v3→v4 atômica; backup = db + chave | `persistencia._inicializar`, `scripts/memoria/backup_armazem.py` | `test_migracao_backup`, `test_ariadne` |
+| Tarefa só por pedido explícito (relato, pergunta, misto, condicional → recusa); valores fora do modelo, da voz e do diário; confirmação só com evidência `tarefa` | `ariadne`, `nucleo._tarefa`, `EXIGE` | `test_ariadne`, `test_f07_revisao`, `test_integracao_f07` |
+| Autoconhecimento sem promessa; eixos independentes | `autoconhecimento` | `test_autoconhecimento`, `test_f07_revisao` |
+| Competência não muda identidade, prefixo, ferramentas nem política | `competencias`, `roteador.competencia_candidata` | `test_competencias`, `test_f09_revisao` |
+| Code: só a raiz local; sem link/alias/credencial/binário; handle final conferido; segredo mascarado; sem escrita/execução/rede; conteúdo = dado não confiável | `codigo.ProjetoAutorizado` | `test_codigo`, `test_f09_revisao` |
+| Modelo não alega executar/instalar/commitar/alterar código nem criar tarefa sem evidência | `resultado.EXIGE["codigo"/"tarefa"]` + léxico | `test_f07_revisao`, `test_cenarios_cotidianos` |
+| Voz só fala `canal="resposta"` do turno atual; frase fixa sem alegar exibição | `voz.AdaptadorDeFala` | `test_voz*`, `test_integracao_f07` |
+| Reação só por evidência; manifesto não sai da raiz | `reacoes` | `test_reacoes` |
+| Iniciativa: consentimento, silêncio, contexto, frequência na apresentação; revogação separa o removido do já visto | `iniciativa` | `test_iniciativa*` |
+| HUD só mostra o confirmado; servidor loopback com sessão/turno reservados | `presenca`, `servidor` | `test_presenca_hud`, `test_hud_ao_vivo`, `test_servidor` |
+| Um dia inteiro: honestidade, continuidade, isolamento de permissões, nenhuma ação não autorizada | todos | `test_cenarios_cotidianos` |
 
 ## 5. Funcionalidades
-- **Homologadas:** fundação F01.1/F01.2 (até r4) — `73613e0`.
-- **Experimentais, desligadas por padrão:** personalidade v04.2 (laboratório); piloto de pesquisa web (teste real feito em 04/12, dentro do roteiro; `ativas = false`, `rede_real = false` no arquivo versionado); F03.1 captura (`[memoria] captura`); F03.2 recuperação (só com `recuperacao = true` explícito numa config local, nunca nas versionadas); F03.3 esquecer/corrigir e F03.4 Recall/Explain (com a captura).
-- **Não integrada:** identidade P47 (`fenix/f02-lab-p47`).
+- **Homologadas:** fundação F01.1/F01.2 (`73613e0`). Nada mais.
+- **Experimentais, desligadas por padrão** (só ligam com `true` explícito numa config LOCAL, nunca nas versionadas):
+  - `[memoria] captura/recuperacao`;
+  - piloto de pesquisa;
+  - `[ariadne] ativa`;
+  - `[autoconhecimento] ativo`;
+  - `[competencias] ativas`;
+  - personalidade v04.2.
+- **Implementadas, mas não ligadas:** voz, reações (o HUD ainda usa as 4 poses provisórias), iniciativa (sem fonte), Athena Code (módulo isolado).
 
-## 6. Bloqueadores e decisões do Gegê (nenhum bloqueador técnico reproduzível aberto)
-1. **Auditoria do Bob CONSOLIDADA** (`checkpoints/auditoria-consolidada/`, árvore `f6d7270`: memória F03 + pesquisa pós-auditoria + servidor/HUD F04.1; ~0,3–0,6 Bobcoin; exige AUTORIZO + chave). Antes dela: nenhum dado real na memória e HUD só no laboratório. Substitui `auditoria-f03-final/`.
-2. Conferir os links do teste real (`docs/fenix/HOMOLOGACAO_PESQUISA_F02.md`) para homologar a pesquisa.
-3. Avaliar o protótipo do HUD (direção visual provisória: roxo/lilás/dourado; o SVG NÃO é a identidade definitiva — o acervo original entra pelo botão "acervo local").
-4. Autorizar (ou não) os downloads do benchmark de voz (`docs/fenix/INVESTIGACAO_VOZ_F05.md` §7): Kokoro ~328 MB + espeak-ng; Qwen3-TTS 1.7B VoiceDesign ~4,5 GB em ambiente Python separado. Tudo gratuito; nada baixado ainda.
-5. Aplicar (ou não) a proposta do §10 ao AGENTS.md.
-6. Aprovar o design definitivo do HUD antes de ligar o manifesto de reações a ele (`docs/fenix/CONTRATO_REACOES.md` §5).
-7. Rodar o experimento decisivo da carga a frio depois de horas sem usar a Athena: `python scripts/desempenho/investigar_carga_fria.py --ler-antes --rodadas 2` (`docs/fenix/DESEMPENHO.md`).
-8. Autorizar (com custo) a auditoria do Bob sobre os diferenciais que tocam o armazém (`fenix/f07-ariadne`, esquema v4), quando quiser homologar a Ariadne (`docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`).
+## 6. Pendências que dependem do Gegê
+1. Bob: rodada 1 = pacote consolidado `f6d7270` (pronto); rodada 2 = delta do armazém v4/Ariadne (montar). Estratégia e custos em `CONSOLIDACAO_HOMOLOGACAO.md`. **Exige autorização financeira e a chave.**
+2. Conferir os links da pesquisa (`HOMOLOGACAO_PESQUISA_F02.md`).
+3. Avaliar o HUD e aprovar o design definitivo antes de ligar o manifesto de reações.
+4. Voz: decisão do laboratório de voz e autorização dos downloads (Kokoro ~328 MB + espeak-ng; Qwen3-TTS 1.7B ~4,5 GB).
+5. Aplicar (ou não) a `PROPOSTA_AGENTS_CODEX.md` ao `AGENTS.md`.
+6. Carga a frio: rodar `investigar_carga_fria.py --ler-antes --rodadas 2` depois de horas sem usar a Athena.
+7. Antes de qualquer dado real: backup do armazém (§9) e homologação da memória.
 
-## 7. Testes e comandos de validação
-- Suíte isolada (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1` na raiz (aceita `-Py <python>` e `-Alvos @("tests/x.py")`). Aceite: N passed, 0 failed, `tentativas de rede externa: 0`.
-- O venv que roda todas as árvores hoje: `%USERPROFILE%\Projeto_Olimpo\fictional-athena\.venv\Scripts\python.exe`.
-- Contagens: fundação 838 · `fenix/f02-lab` 1158 · `fenix/f03-memoria` 1014 · `fenix/integracao` (`3556056`) 1423 · `fenix/f04-hud` (`f6d7270`) **1484** · `fenix/f05-voz` `5bf8a30` 1664 · `fenix/f07-ariadne` (05/12) **1785** (0 falhas, 0 rede externa).
-- Demonstração da voz (bipes, sem modelo): `python experimentos/f05_voz/demo_voz.py` (`--mudo` sem som). Ensaio do benchmark: `python experimentos/f05_voz/benchmark/medir_tts.py --motor tons --limite 12`.
-- Vários alvos: `& scripts\isolamento\suite_isolada.ps1 -Py <python> -Alvos @("tests/a.py","tests/b.py")` (array do PowerShell; com vírgula numa string só, o pytest não acha os arquivos).
-- Replays do HUD: `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo versionado estiver defasado).
-- Mutação rápida para conferir que um teste enxerga a regra: remover a condição, rodar o arquivo, ver falhar, restaurar (feito para `not com_fatos` e para o filtro de `_fatos` nas fontes).
+## 7. Testes e comandos
+- **Suíte isolada** (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1 -Py <python>`. Aceite: N passed, 0 failed, `tentativas de rede externa: 0`. Vários alvos: `-Alvos @("tests/a.py","tests/b.py")`.
+- **Contagens:**
 
-- Desempenho: `python scripts/desempenho/medir_desempenho.py [--gemma]`; resultados e gargalos em `docs/fenix/DESEMPENHO.md` (05/12).
+  | Árvore | Testes |
+  |---|---|
+  | fundação | 838 |
+  | `integracao` | 1423 |
+  | `f04-hud` (`f6d7270`) | 1484 |
+  | `f05-voz` | 1664 |
+  | `f07-ariadne` | 1785 |
+  | `f09` | **1882** (05/12) |
 
-## 8. Riscos residuais aceitos (não reabrir sem fato novo)
-- "Entrega = despacho": o Ollama pode incorporar um pedido já despachado depois de um esquecimento; o cache KV interno do Ollama não é controlado. Esquecimento durante despacho lento (> 10 s) FALHA (nunca confirma falso).
-- Fala do próprio usuário no histórico não é redigida após esquecer.
-- Piloto: DNS do sistema + CA comprometidos juntos ficam fora do alcance; marcação do DuckDuckGo pode mudar (vira `INDISPONIVEL`).
-- Teste real: retenção excessiva de domínio de EXEMPLO em explicação técnica; "próximo feriado" não aciona busca automática.
+- **Demonstrações:** `python experimentos/f05_voz/demo_voz.py` (bipes) · `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo estiver defasado).
+- **Desempenho:** `python scripts/desempenho/medir_desempenho.py [--gemma]` · `python scripts/desempenho/investigar_carga_fria.py`.
+- **Backup:** `python scripts/memoria/backup_armazem.py <pasta>\memoria <destino>` · conferir com `--conferir <backup>`.
+- **Mutação rápida** (prova que um teste enxerga a regra): remover a condição, rodar o arquivo de teste, ver falhar, restaurar.
+
+## 8. Dívidas técnicas e riscos residuais (não reabrir sem fato novo)
+**Memória e armazém**
+- O Ollama pode incorporar um pedido despachado depois de um esquecimento; o cache KV do Ollama não é controlado.
+- A fala do próprio usuário no histórico não é redigida depois de esquecer.
+- Backups antigos ressuscitam o que foi esquecido se restaurados (procedimento no §9). Banco v4 não abre no código homologado.
+
+**Pesquisa**
+- DNS do sistema e CA comprometidos juntos ficam fora do alcance; a marcação do DuckDuckGo pode mudar.
+
+**Desempenho**
+- Latência percebida = rodada inteira (a retenção segura o texto). A 1ª carga do dia pode levar 112 s (investigação pendente).
+
+**Athena Code**
+- A enumeração é por caminho (uma troca de ancestral durante a listagem pode expor NOMES, nunca conteúdo).
+- Fora do Windows, a conferência do handle depende de `/proc`.
+
+**Verificador e competências**
+- Uma alegação citada é retida (conservador).
+- A comparação pareada das competências com o agente único ainda não foi medida (precisa do Gemma).
+
+**Servidor e testes**
+- O servidor não repassa `canal`/`operacao`/`competencia` ao cliente; isso fica para a integração.
 - Intermitência conhecida da F01.2 (`test_primeira_inicializacao_concorrente`, mitigada na r5).
 
-## 9. Checkpoints
-`%USERPROFILE%\Projeto_Olimpo\checkpoints\` (fora do git, `SHA256SUMS` conferível com `sha256sum -c SHA256SUMS`). Cada árvore tem um patch a partir do seu commit; aplicar com `git apply` sobre um checkout limpo do commit indicado reproduz a árvore. Revisões do Codex e pareceres do Bob ficam em `revisoes-codex/`, `revisoes-bob/` e `auditoria-*`.
+## 9. Checkpoints, reconstrução e backup
+- `%USERPROFILE%\Projeto_Olimpo\checkpoints\` (fora do git), com `SHA256SUMS` conferível por `sha256sum -c SHA256SUMS`. Para cada branch nova há uma pasta com patches `git format-patch` + `git diff` desde a base e um `LEIA.md` (`f05-voz/`, `f07-ariadne/`, `f09/`). Revisões em `revisoes-codex/<etapa>/` (propostas e pareceres) e pacotes do Bob em `auditoria-*`.
+- **Reconstrução sem o remoto:** checkout limpo da base indicada no `LEIA.md` + `git am 000*.patch` (ou `git apply <diff>.patch`), e a suíte isolada deve dar a contagem registrada.
+- **Backup do armazém (antes de dados reais e de qualquer migração):**
+  1. Fechar a Athena.
+  2. Rodar `backup_armazem.py` (instantâneo consistente do `memoria.db` + `chave.hmac` + manifesto sem valores).
+  3. Conferir com `--conferir`.
+
+  Restaurar: trocar os DOIS arquivos juntos, apagar `-wal`/`-shm` antigos e reaplicar os esquecimentos posteriores ao backup. Detalhes e riscos: `CONSOLIDACAO_HOMOLOGACAO.md` §4.
 
 ## 10. Coordenação de agentes
-**Vigência:** o Gegê transferiu a coordenação ao Codex em 04/12/2026 ("Prepare o Codex para assumir integralmente suas responsabilidades"). Até o `AGENTS.md` ser atualizado (texto pronto em `docs/fenix/PROPOSTA_AGENTS_CODEX.md`, aplicar com o "ok" do Gegê), vale esta leitura: onde o `AGENTS.md` diz "revisão do Claude", leia "revisão de um agente que não implementou a mudança"; onde diz "Claude desenha e integra", leia "Codex". **A auditoria do Bob continua obrigatória** para entregas que toquem rede, segredos, servidor ou ferramentas do sistema — nenhum outro revisor a substitui; os demais revisores complementam.
-- Com o Claude fora, o **Codex passa a coordenar** (arquitetura + integração), mantendo: tarefa com escopo, testes antes de concluir, decisões estruturais registradas em `docs/decisoes/`, nenhum commit/push sem o Gegê.
-- Revisão independente continua obrigatória para mudanças em rede, memória ou política: usar o Bob (pago, só com o Gegê) ou o Antigravity/Gemini em modo `plan`; o revisor não pode ser quem implementou.
-- Delegação do Codex a partir de outro agente no Windows: o sandbox somente leitura não lia arquivos do repositório; o material ia embutido por stdin (`codex exec --sandbox read-only ... - < entrada.txt`). Trabalhando direto na worktree, conferir se `workspace-write` lê e escreve normalmente antes de confiar.
-- Copilot: sem CLI de delegação funcional nesta máquina; usar só pelo editor, para tarefas auxiliares.
+**Vigência:** o Gegê transferiu a coordenação ao Codex em 04/12/2026. Até o `AGENTS.md` ser atualizado (`docs/fenix/PROPOSTA_AGENTS_CODEX.md`, com o "ok" do Gegê):
+- onde se lê "revisão do Claude", leia "revisão de um agente que não implementou a mudança";
+- onde se lê "Claude desenha e integra", leia "Codex".
 
-## 11. Próxima tarefa executável
-F04.1 foi **concluída** (Codex r3 APROVAR COM RESSALVAS; ressalva corrigida e testada). Tarefas independentes, em ordem:
-1. **Quando o Gegê rodar o Bob:** registrar `docs/decisoes/011-auditoria-bob-consolidada.md` (custo, parecer integral no checkpoint) e TRIAR cada achado contra o código antes de aceitar (AGENTS.md). Achado aceito → teste que reproduz → correção → suíte isolada → commit na branch de desenvolvimento.
-2. **F05.0 — benchmark de voz** (só com autorização dos downloads): instalar o motor autorizado fora do repositório (`%USERPROFILE%\.athena-voz\`), rodar `experimentos/f05_voz/benchmark/medir_tts.py` com `--modelo-dir`, medir também com o Gemma carregado, entregar os WAVs embaralhados ao Gegê para a avaliação cega. Escrever o adaptador do motor escolhido como um `Sintetizador` (o controle `athena/voz.py` não muda); para o Kokoro, juntar frases curtas em trechos de ~100–200 tokens.
-2b. **F05.1 — ligar a voz ao serviço** (DEPOIS da auditoria do servidor): o serviço cria a `Voz` (desligada por padrão; ativação explícita por conexão), alimenta o `AdaptadorDeFala` com as mesmas mensagens que alimentam a `Projecao` (inclusive `canal`, que o servidor ainda não repassa ao cliente) e publica `EstadoVoz.mensagem()` na projeção; botão de parar/silenciar no HUD.
-2b'. **F07 → próximos passos:** Bob sobre `ae4aff4`+correções (toca o armazém) antes de homologar; depois, ligar ao HUD (lista de tarefas como painel) e o produtor `sinais_de_tarefas` ao portão no serviço. Fora desta fatia: recorrência, lembrete por relógio, notificação externa.
-2c. **F08 v0 → integração (DEPOIS de F05/F06 e da auditoria do servidor):** o serviço cria um `PortaoDeIniciativa` por usuário, alimenta o `Contexto` com a presença da conexão (revisão = contador de quadros), mostra o cartão no HUD (Dispensar / Agora não / Pare) e chama `apresentar()` no ponto de renderização. A primeira fonte real precisa de decisão do Gegê (opt-in explícito) e de auditoria.
-3. **F04.2 (opcional, sem dependência nova):** ícone de bandeja/atalho para abrir `/hud` numa janela pequena do navegador ("modo app"); janela sobreposta a jogos só depois de testes de foco por SO.
+**O Bob continua obrigatório** para rede, segredos, servidor e ferramentas do sistema.
 
-## 12. Manual de coordenação para o Codex (assumindo integralmente)
-**Estado reproduzível.** O commit final de documentação do Claude é o HEAD de `fenix/f04-hud` (`git log -1 fenix/f04-hud`); o código validado é o de `f6d7270` (1484). A worktree `athena-f02-lab` tem 4 arquivos NÃO rastreados que pertencem à branch `fenix/f02-lab-p47` (não commitar na f02-lab): `config/athena_lab_v042_p47.toml`, `config/persona_v042_p47.md`, `docs/fenix/PERSONALIDADE_P47.md`, `tests/test_persona_p47.py`. Primeira conferência: `git status --short --branch`, `git log -2 --oneline`, `git worktree list`, `git ls-remote origin "refs/heads/fenix/*"`, `sha256sum -c SHA256SUMS` em `checkpoints/`.
-**Ambiente.** Python 3.11+; o venv que roda todas as árvores está em `fictional-athena\.venv`. Se faltar: `py -3.11 -m venv .venv` e `.venv\Scripts\pip install -e ".[dev]"` na raiz da árvore (dependências em `pyproject.toml`). A suíte precisa gravar no TEMP: rode-a com permissão de escrita (não em `--sandbox read-only`). Ollama só para testes ao vivo (`127.0.0.1:11434`, modelo `gemma4:12b-it-qat`).
-**Auditoria do Bob.** O script grava o parecer em `checkpoints/auditoria-consolidada/parecer-consolidado-<data-hora>.json` (+ `.stderr.log`) e mostra o custo (`stats.session_costs`). Encerramento: veredito CONSOLIDAR, ou cada achado bloqueador/importante reproduzido por teste e corrigido (rejeitados com motivo) e a suíte isolada verde. Registro e correções na branch de desenvolvimento mais recente (`fenix/f04-hud` ou a que vier depois), em `docs/decisoes/011-auditoria-bob-consolidada.md`.
-**Promoção (experimental → homologado).** Só o Gegê homologa. Condições: auditoria do Bob encerrada como acima + "ok" explícito do Gegê → registrar a decisão em `docs/decisoes/`, marcar "homologada" no STATUS e, só então, uma config versionada pode ligar a capacidade para dados reais supervisionados. A pesquisa ainda exige a conferência dos links (`HOMOLOGACAO_PESQUISA_F02.md`).
-**Público × privado.** O repositório é PÚBLICO: só o resumo técnico (STATUS, decisões, este documento). Detalhes operacionais e de segurança ficam no dossiê privado, fora do git (`%USERPROFILE%\Projeto_Olimpo\transferencia-2026-11-27\` e `checkpoints\`).
-**Revisores disponíveis.** Bob: `bob run --mode ask ...` pelos scripts dos pacotes (só com o Gegê). Antigravity/Gemini: modo `plan` (somente leitura) — o comando não foi configurado nesta máquina; conferir a instalação antes de depender dele. Codex em outra instância: `codex exec --sandbox read-only --skip-git-repo-check --ephemeral -C <pasta> -o <parecer.md> - < <entrada.txt>` com o material embutido.
+Outros agentes:
+- **Codex independente:** `codex exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -C <pasta> -o <parecer.md> - < <entrada.txt>`. O material vai embutido por stdin, porque o sandbox read-only não lê a worktree nesta máquina.
+- **Antigravity/Gemini:** não configurado.
+- **Copilot:** sem CLI de delegação; só pelo editor.
 
-**Arquitetura e implementação.** Antes de codar uma fatia: (1) escrever os invariantes e quem garante cada um; (2) se a mudança for estrutural, escrever a proposta ANTES de pedir uma alternativa independente (revisor diferente de quem implementa) e registrar a comparação em `docs/decisoes/propostas/F-ADR-*.md`; (3) critério objetivo de encerramento. Nunca mudar decisão registrada sem o Gegê.
-**Revisores.** Revisor ≠ autor. Mudanças em rede, servidor, memória, política ou segredos → revisão independente obrigatória (Bob: só com o Gegê, pago; Antigravity/Gemini em modo `plan`; outra instância do Codex em `--sandbox read-only` com o diff embutido por stdin). Cada achado: reproduzir com teste antes de aceitar; rejeitados registrados com motivo. Evitar ciclos: depois de APROVAR COM RESSALVAS, corrigir a ressalva com teste e seguir.
-**Branches.** Uma branch por marco, a partir da anterior (`f01-fundacao` → `f02-lab`/`f03-memoria` → `integracao` → `f04-hud` → próxima). Merge entre branches de desenvolvimento como merge de verdade (dois pais). Commits/pushes só nas branches `fenix/*` e só com a autorização vigente do Gegê; conferir `git ls-remote` depois. **Nunca** merge na `main`, force push ou reescrita de histórico publicado.
-**Testes isolados.** `scripts/isolamento/suite_isolada.ps1` (TEMP dedicado, sem perfil/.env, rede externa bloqueada e contada). Durante a implementação: só os arquivos de teste afetados; antes de cada commit: suíte inteira. Aceite: N passed, 0 failed, `tentativas de rede externa: 0`. Mutação rápida para provar que um teste enxerga a regra (remover a condição → ver falhar → restaurar).
-**Checkpoints.** `%USERPROFILE%\Projeto_Olimpo\checkpoints\` (fora do git): patch por estado não commitado ou pacote de auditoria, revisões em `revisoes-codex/`, pareceres em `revisoes-bob/`/`auditoria-*`; sempre atualizar `SHA256SUMS` e conferir com `sha256sum -c SHA256SUMS`. Antes de publicar: varrer o diff por dados privados (nome de usuário do Windows, e-mail, chaves `sk-`/`tvly-`, chaves privadas) — o repositório é PÚBLICO.
-**Limites de segurança (inegociáveis).** Sem dados reais na memória até a homologação; pesquisa real só pelo roteiro e com o "ok" do Gegê; servidor só em 127.0.0.1; nada de microfone/câmera/tela/automação sem marco aprovado; nenhuma dependência pesada nem serviço pago sem autorização; `BOB_API_KEY` só no processo do Bob; configs versionadas sempre com capacidades experimentais desligadas.
-**Manter este documento** a cada incremento (branches/commits, decisões, invariantes, contagens, próxima tarefa).
+## 11. Próximos incrementos, em ordem de dependência
+1. **Homologação** (quando o Gegê autorizar): rodada 1 do Bob (`f6d7270`) e o registro `docs/decisoes/011-…`; triar → reproduzir → corrigir na branch mais recente → suíte; depois a rodada 2 (delta v4/Ariadne). Só então os dados reais supervisionados (com backup antes).
+2. **F05.0 benchmark de voz** (downloads autorizados): `experimentos/f05_voz/benchmark/medir_tts.py`; adaptador do motor como `Sintetizador`.
+3. **Comparação pareada das competências** (F09.2): mesmo modelo, mesmos casos, mesmo orçamento; com e sem `[competencias]`; medir qualidade fundamentada, tokens, latência fria e quente. Se não houver ganho, desligar ou remover (R64/R65).
+4. **Política de autorização por escopo de arquivo** (pré-requisito do Code integrado): uma `PoliticaTurno` com projeto e arquivos autorizados por pedido explícito; depois, `@ferramenta` de leitura usando `ProjetoAutorizado`, com o pacote de evidências no `[contexto]` e o Bob antes.
+5. **Integração ao serviço** (depois da auditoria do servidor): voz (F05.1), canal/operacao/competencia repassados ao cliente, painel de tarefas e cartões de iniciativa no HUD (design aprovado).
+6. **F06 memória semântica** (dataset 3C.0 e benchmark) e **F08** com a 1ª fonte real opt-in (decisão do Gegê + Bob).
+
+## 12. Manual de coordenação para o Codex
+- **Primeira conferência:** `git status --short --branch`, `git log -2 --oneline`, `git worktree list`, `git ls-remote origin "refs/heads/fenix/*"`, `sha256sum -c SHA256SUMS` em `checkpoints/`.
+- **Ambiente:** venv em `fictional-athena\.venv` (Python 3.12). A suíte precisa gravar no TEMP. Ollama só ao vivo (`127.0.0.1:11434`, `gemma4:12b-it-qat`).
+- **Antes de codar uma fatia:**
+  1. Invariantes e quem garante cada um.
+  2. Se for estrutural, proposta ANTES da alternativa independente; comparação registrada em `docs/decisoes/propostas/F-ADR-*.md`.
+  3. Critério objetivo de encerramento.
+
+  Achado de revisão: teste que reproduz ANTES da correção; rejeitado só com motivo registrado.
+- **Evitar ciclos:** depois de "aprovar com ressalvas", corrigir a ressalva com teste e seguir. Nada de microcorreções sem causa demonstrada.
+- **Promoção (experimental → homologado):** só o Gegê. Precisa do Bob encerrado + "ok" + registro em `docs/decisoes/` + STATUS. Só depois uma config versionada liga a capacidade.
+- **Público × privado:** o repositório é PÚBLICO. Antes de cada commit, varrer o diff por dados privados (usuário do Windows, e-mail, `sk-`/`tvly-`, chaves privadas). O dossiê privado fica fora do git.
+- **Limites inegociáveis:**
+  - sem dados reais antes da homologação;
+  - servidor só em 127.0.0.1;
+  - nada de microfone, câmera, tela, automação, contas externas ou notificação real sem marco aprovado;
+  - nenhum download de modelo nem serviço pago sem autorização;
+  - `BOB_API_KEY` só no processo do Bob;
+  - configs versionadas com o experimental desligado.
+- **Manter este documento** a cada incremento.

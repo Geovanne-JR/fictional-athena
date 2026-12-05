@@ -34,6 +34,7 @@ class Config:
     # F07/F-ADR-010 (experimental, padrão desligado; só dados sintéticos): tarefas explícitas e autoconhecimento
     ariadne: bool = False
     autoconhecimento: bool = False
+    competencias: bool = False   # F09.2 (experimental): diretiva de competência no [contexto]
     personalidade: str = "base"  # F02 (laboratório): "v03" (v03b), "v04b" (honestidade/contexto), "v04" (+expressividade)
     # Piloto de pesquisa F02 (laboratório). Sem `capacidades` na config (None), vale a fundação:
     # todas as ferramentas registradas, destino escolhido pelo .env, enriquecimento ligado.
@@ -135,6 +136,8 @@ def carregar(caminho: Path | None = None) -> Config:
         ariadne=(d.get("ariadne") or {}).get("ativa", False) is True if isinstance(d.get("ariadne"), dict) else False,
         autoconhecimento=(d.get("autoconhecimento") or {}).get("ativo", False) is True
         if isinstance(d.get("autoconhecimento"), dict) else False,
+        competencias=(d.get("competencias") or {}).get("ativas", False) is True
+        if isinstance(d.get("competencias"), dict) else False,
         **_piloto_de_busca(d.get("ferramentas", {})),
     )
 

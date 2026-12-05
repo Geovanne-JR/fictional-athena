@@ -53,11 +53,15 @@ EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}
          # F03.3: esquecer/corrigir só acontece pelo NÚCLEO (turno sem o modelo); dita pelo modelo, é sem evidência
          "manutencao": {"esquecimento"},
          # F07: criar/alterar tarefa só acontece pelo NÚCLEO (turno sem o modelo); dita pelo modelo, é sem evidência
-         "tarefa": {"tarefa"}}
+         "tarefa": {"tarefa"},
+         # F09: a Athena NÃO executa, instala, commita nem edita código (Athena Code é somente leitura). Nenhuma
+         # ferramenta produz esta evidência: a alegação é SEMPRE retida, mesmo com outra operação confirmada.
+         "codigo": {"execucao_de_codigo"}}
 DESCRICAO_CATEGORIA = {"busca": "pesquisa", "leitura": "leitura de página", "web": "pesquisa na internet",
                        "pc": "leitura do PC", "escrita": "anotação ou gravação", "qualquer": "verificação",
                        "fonte": "fonte que não veio dos resultados", "tentativa": "tentativa de pesquisa",
-                       "manutencao": "alteração da memória", "tarefa": "alteração de tarefas"}
+                       "manutencao": "alteração da memória", "tarefa": "alteração de tarefas",
+                       "codigo": "execução ou alteração de código"}
 
 
 @dataclass(frozen=True)

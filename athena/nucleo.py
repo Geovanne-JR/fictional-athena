@@ -14,7 +14,7 @@ import threading
 from datetime import datetime
 from typing import Iterator
 
-from . import ariadne, autoconhecimento
+from . import ariadne, autoconhecimento, competencias
 from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
@@ -663,6 +663,12 @@ class Athena:
             self.cfg.temas_vigiados,
             pergunta_exigida=v04 and any(exige_pergunta(r) for r in self._regras),
         )
+        # F09.2 (experimental, F-ADR-011): competência = diretiva no [contexto]; NÃO mexe em ferramentas/política.
+        if self.cfg.competencias:
+            competencia = competencias.escolher(texto)
+            if competencia != "conversa":
+                avisos.append(competencias.diretiva(competencia))
+            yield Evento("competencia", {"id": competencia})
         if pergunta_sobre_ela(texto):
             avisos.append(
                 "ele perguntou sobre o que você é ou sente: responda em uma ou duas frases, do seu jeito, "

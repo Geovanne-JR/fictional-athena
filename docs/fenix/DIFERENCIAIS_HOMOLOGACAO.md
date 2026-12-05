@@ -10,6 +10,10 @@ A auditoria consolidada do Bob cobre a árvore `f6d7270` (pacote em `checkpoints
 | `5bf8a30` (`fenix/f05-voz`) | **novo** `iniciativa.py` (prova de conceito) | não | revisão comum; Bob quando a 1ª fonte real existir | prova de conceito, **não ligada** |
 | `ae4aff4` + correções da revisão (`fenix/f07-ariadne`) | **`persistencia.py`: esquema v4 + migração v3→v4** (tabelas `tarefas`, `tarefa_campos` e `recibos`; `verificar()` conta origens de tarefas); `nucleo` (turno de tarefas e de autoconhecimento antes da memória); `config` (`[ariadne] ativa`, `[autoconhecimento] ativo`); `resultado` + léxico (categoria `tarefa` no verificador); `voz` (frases fixas sem alegar exibição); `iniciativa` (finalidades de tarefas e `Revogacao`); **novos** `ariadne.py`, `autoconhecimento.py` | **toca o armazém canônico** (segredos: chave HMAC, classificação de proteção, limpeza física) | **Bob obrigatório** antes de homologar a Ariadne (mesmo nível da F03) | experimental, **desligada por padrão** |
 
+| F09 (`fenix/f09-code-especialistas`) | **novos** `codigo.py` (Athena Code somente leitura, ISOLADO: sem `@ferramenta`, sem núcleo), `competencias.py`; `roteador.competencia_candidata` + listas do léxico; `nucleo` (diretiva de competência no `[contexto]` + evento `competencia`); `config` (`[competencias] ativas`); verificador (categoria `codigo`); `scripts/memoria/backup_armazem.py` | `codigo.py` lê o sistema de arquivos (segredos/ferramentas do sistema) | **Bob antes de integrar o Code**; competências: revisão comum | experimental, **desligado/isolado** |
+
+Estratégia de homologação, custos e riscos da migração v4: `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
+
 ## Pontos de atenção para quem auditar
 - **Esquema v4:** a migração é aditiva e acontece na mesma transação da abertura. Um banco v4 **não abre** no código homologado `73613e0` (`f01-fundacao`), que recusa a versão desconhecida e falha fechado. Isso é intencional; voltar para o código antigo exige restaurar um backup v3.
 - **Apagar tarefa não cria tombstone:** a tabela `exclusoes` é compartilhada com a memória F03 (decisão registrada na F-ADR-010, com teste).
