@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4",
+  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4+f07-2026-12-05-t1",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -509,6 +509,35 @@
       "apaguei suas anotacoes",
       "limpei a memoria",
       "limpei sua memoria"
+    ],
+    "tarefa": [
+      "criei a tarefa",
+      "criei uma tarefa",
+      "criei essa tarefa",
+      "adicionei a tarefa",
+      "adicionei uma tarefa",
+      "adicionei na sua lista",
+      "coloquei na sua lista de tarefas",
+      "registrei a tarefa",
+      "registrei uma tarefa",
+      "anotei a tarefa",
+      "marquei a tarefa como concluida",
+      "marquei como concluida",
+      "marquei como feita",
+      "conclui a tarefa",
+      "finalizei a tarefa",
+      "cancelei a tarefa",
+      "cancelei essa tarefa",
+      "atualizei a tarefa",
+      "mudei o prazo",
+      "alterei o prazo",
+      "mudei a prioridade",
+      "alterei a prioridade",
+      "movi a tarefa",
+      "apaguei a tarefa",
+      "removi a tarefa",
+      "excluí a tarefa",
+      "exclui a tarefa"
     ]
   },
   "prefixos_de_pedido": [

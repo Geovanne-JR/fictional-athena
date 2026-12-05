@@ -14,6 +14,7 @@ import threading
 from datetime import datetime
 from typing import Iterator
 
+from . import ariadne, autoconhecimento
 from . import ferramentas as fer
 from . import privacidade
 from .cerebro import Cerebro, Evento
@@ -104,6 +105,8 @@ RESPOSTA_CONSULTA_DESLIGADA = "Não consultei a memória: ela está desligada ne
 LIMITE_LISTA_MEMORIA = 20
 _ORIGEM_LEGIVEL = {"pedido_explicito": "anotado a seu pedido", "correcao": "corrigido a seu pedido"}
 MARCADOR_PEDIDO_DE_ANOTACAO = "[pedido de anotação]"   # o que fica no histórico e no diário, no lugar do fato
+MARCADOR_PEDIDO_DE_TAREFA = "[pedido sobre tarefas]"   # F07: títulos/projetos não voltam ao modelo nem ao diário
+RESPOSTA_TAREFA_OMITIDA = "[resposta sobre tarefas: valores fora do histórico]"
 # F03.2 — recuperação mínima: só no [contexto] DESTE turno (nunca no histórico), como dado dele.
 AVISO_MEMORIA_NAO_CONSULTADA = ("ele pediu para não usar a memória agora: não use nada do que foi anotado antes "
                                 "nem diga que lembra.")
@@ -213,6 +216,105 @@ class Athena:
         if r.desfecho == Desfecho.RECUSADO:
             return RESPOSTA_RECUSADA.format(motivo=MOTIVOS_DE_RECUSA.get(r.motivo, "o armazém recusou")), r
         return RESPOSTA_FALHOU, r
+
+    # ── F07: Fio de Ariadne (experimental, desligada por padrão; F-ADR-010) ──
+    def _tarefa(self, texto: str, ctx: privacidade.ContextoTurno, sinais, agora: datetime) -> Iterator[Evento] | None:
+        """Pedido de tarefa reconhecido = respondido aqui, SEM o modelo. Eventos: `operacao` (solicitada →
+        iniciada), `desfecho` (o `Resultado`, autoritativo) e `texto` no canal "memoria" (só na tela). No histórico
+        e no diário fica só o marcador fixo (títulos/projetos não voltam ao modelo)."""
+        if not self.cfg.ariadne:
+            return None
+        decisao = ariadne.decidir_tarefa(texto, ctx, agora.date())
+        if not decisao.pedido:
+            return None
+        return self._responder_tarefa(decisao, texto, ctx, sinais, agora)
+
+    def _responder_tarefa(self, d, texto: str, ctx, sinais, agora: datetime) -> Iterator[Evento]:
+        yield Evento("operacao", {"nome": "tarefas", "operacao": d.operacao, "fase": "solicitada"})
+        if not d.permitido:
+            r = Resultado("tarefas", Desfecho.RECUSADO, {}, d.motivo)
+            resposta = f"Não alterei nenhuma tarefa: {ariadne.MOTIVOS.get(d.motivo, 'o pedido não era inequívoco')}."
+            if d.operacao not in ariadne.MUTANTES:
+                resposta = f"Não consultei as tarefas: {ariadne.MOTIVOS.get(d.motivo, 'o pedido não era inequívoco')}."
+            yield Evento("desfecho", {**r.evento(), "operacao": d.operacao})
+            yield Evento("texto", resposta, "memoria")
+        else:
+            with self._trava_memoria:
+                try:
+                    tarefas = ariadne.Tarefas(self._armazem())
+                    tarefas.arm.registro = self.registro
+                except Exception:  # noqa: BLE001 — armazém não abriu: nada foi tentado
+                    tarefas = None
+                if tarefas is None:
+                    r = Resultado("tarefas", Desfecho.INDISPONIVEL, {}, "armazem_indisponivel")
+                    yield Evento("desfecho", {**r.evento(), "operacao": d.operacao})
+                    yield Evento("texto", "As tarefas estão indisponíveis agora (o armazém não abriu); nada foi "
+                                          "alterado.", "memoria")
+                else:
+                    yield Evento("operacao", {"nome": "tarefas", "operacao": d.operacao, "fase": "iniciada"})
+                    if d.operacao in ariadne.MUTANTES:
+                        yield from self._escrever_tarefa(tarefas, d, texto, ctx)
+                    else:
+                        yield from self._ler_tarefas(tarefas, d, agora)
+        self.memoria.adicionar_turno([{"role": "user", "content": MARCADOR_PEDIDO_DE_TAREFA},
+                                      {"role": "assistant", "content": RESPOSTA_TAREFA_OMITIDA}])
+        self.motor.salvar()
+        if self.diario is not None:
+            self.diario.registrar(usuario=MARCADOR_PEDIDO_DE_TAREFA, athena=RESPOSTA_TAREFA_OMITIDA,
+                                  sinais=sorted(sinais), avisos=[], estado=self.motor.resumo(agora), metricas={},
+                                  modelo="nucleo")
+
+    def _escrever_tarefa(self, tarefas, d, texto: str, ctx) -> Iterator[Evento]:
+        kw = dict(origem=texto, turno=ctx.id, canal=self.cfg.canal_memoria)
+        try:
+            if d.operacao == "criar":
+                r = tarefas.criar(d.titulo, projeto=d.projeto, prazo=d.prazo, prioridade=d.prioridade, **kw)
+            elif d.operacao == "atualizar":
+                r = tarefas.atualizar(d.ref, d.campo, {"prazo": d.prazo, "prioridade": d.prioridade,
+                                                       "projeto": d.projeto}[d.campo], **kw)
+            elif d.operacao == "apagar":
+                r = tarefas.apagar(d.ref)
+            else:
+                r = tarefas.mudar_estado(d.ref, {"concluir": "concluida", "cancelar": "cancelada",
+                                                 "iniciar": "em_andamento"}[d.operacao], **kw)
+        except Exception:  # noqa: BLE001 — erro inesperado depois de começar: não presume nem sucesso nem falha
+            r = Resultado("tarefas", Desfecho.PENDENTE, {}, "indeterminado")
+        try:
+            resposta = privacidade.sanitizar_saida(ariadne.texto_da_escrita(d, r), self.registro)
+        except Exception:  # noqa: BLE001
+            resposta = "Fiz a operação, mas não consegui montar a resposta com segurança." if r.confirmado else \
+                "Não consegui montar a resposta com segurança."
+        yield Evento("desfecho", {**r.evento(), "operacao": d.operacao})
+        yield Evento("texto", resposta, "memoria")
+
+    def _ler_tarefas(self, tarefas, d, agora: datetime) -> Iterator[Evento]:
+        """Como a F03.4: lê sob `BEGIN IMMEDIATE` e PUBLICA (desfecho + texto) ainda com a transação aberta."""
+        leitura = None
+        try:
+            try:
+                leitura = tarefas.ler(d.operacao, ref=d.ref, projeto=d.projeto, filtro=d.filtro, hoje=agora.date())
+                resposta = privacidade.sanitizar_saida(
+                    ariadne.texto_da_leitura(d, leitura.itens, leitura.total, agora.date()), self.registro)
+            except Exception:  # noqa: BLE001 — nada publicado
+                resposta = None
+            if resposta is None:
+                r = Resultado("tarefas", Desfecho.FALHOU, {}, "leitura_falhou")
+                yield Evento("desfecho", {**r.evento(), "operacao": d.operacao})
+                yield Evento("texto", "Tentei consultar as tarefas, mas a leitura falhou; não sei dizer o que está "
+                                      "registrado agora.", "memoria")
+            else:
+                r = Resultado("tarefas", Desfecho.CONFIRMADO, {"total": leitura.total, "listados": len(leitura.itens)},
+                              evidencias=frozenset({"leitura_tarefas"}))
+                yield Evento("desfecho", {**r.evento(), "operacao": d.operacao})
+                yield Evento("texto", resposta, "memoria")
+        finally:
+            try:
+                if leitura is not None:
+                    leitura.liberar()
+                else:
+                    self._encerrar_transacao_orfa()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _recuperar(self, texto: str, ctx: privacidade.ContextoTurno) -> tuple[str, list[dict]]:
         """F03.2: seleção e cópia local sob a trava do armazém (`entregar_relevantes`). A ENTREGA AO MODELO
@@ -515,6 +617,22 @@ class Athena:
     def _turno(self, texto: str, ctx: privacidade.ContextoTurno) -> Iterator[Evento]:
         agora = datetime.now()
         sinais = self.motor.perceber(texto, agora)
+        # F07 (experimental): pedido sobre tarefas é decidido e respondido antes de tudo, sem o modelo.
+        tarefa = self._tarefa(texto, ctx, sinais, agora)
+        if tarefa is not None:
+            yield from tarefa
+            return
+        # F-ADR-010 (experimental): "o que você consegue fazer?" respondido do inventário, sem o modelo.
+        alvo = autoconhecimento.pergunta_de_capacidade(texto) if self.cfg.autoconhecimento else None
+        if alvo is not None:
+            estados = autoconhecimento.inventario(self.cfg, self.politica, armazem=self._arm,
+                                                  ferramentas_ativas=bool(self.ferramentas))
+            resposta = autoconhecimento.responder(alvo, estados)
+            yield Evento("texto", resposta, "resposta")          # não é dado pessoal: pode ir para a voz
+            self.memoria.adicionar_turno([{"role": "user", "content": texto},
+                                          {"role": "assistant", "content": resposta}])
+            self.motor.salvar()
+            return
         # F03.3: pedido de esquecer/corrigir, idem (decidido antes da captura: "esquece que..." não é anotação).
         manutencao = self._manter(texto, ctx)
         if manutencao is not None:

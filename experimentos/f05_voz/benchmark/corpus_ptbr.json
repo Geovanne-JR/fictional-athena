@@ -64,9 +64,9 @@
     {"id": "x02", "categoria": "estrangeiras", "texto": "O streaming caiu bem na hora do download do update."},
     {"id": "x03", "categoria": "estrangeiras", "texto": "Esse framework tem um bom suporte a machine learning."},
     {"id": "x04", "categoria": "estrangeiras", "texto": "Vou fazer o checkout da branch e um merge depois do review."},
-    {"id": "f01", "categoria": "fixas_do_sistema", "texto": "Deixei a resposta na tela."},
-    {"id": "f02", "categoria": "fixas_do_sistema", "texto": "A resposta é longa; deixei na tela."},
-    {"id": "f03", "categoria": "fixas_do_sistema", "texto": "O código está na tela."},
+    {"id": "f01", "categoria": "fixas_do_sistema", "texto": "Essa resposta vai só por escrito."},
+    {"id": "f02", "categoria": "fixas_do_sistema", "texto": "A resposta é longa; vai só por escrito."},
+    {"id": "f03", "categoria": "fixas_do_sistema", "texto": "O código vai só por escrito."},
     {"id": "f04", "categoria": "fixas_do_sistema", "texto": "Deu um problema aqui do meu lado."}
   ]
 }

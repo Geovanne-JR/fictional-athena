@@ -38,6 +38,11 @@ MODELOS: dict[str, str] = {
     "tarefas_abertas": "Você me pediu para lembrar: há {n} tarefa(s) aberta(s). Quer ver?",
     "memoria_gpu_alta": "A memória de vídeo está em {porcentagem}%. Quer que eu explique o que costuma ajudar?",
     "lembrete_pedido": "Você pediu para eu lembrar disto agora. Quer ver o lembrete?",
+    # F07: a partir de CONTAGENS da Ariadne (nunca o título; ver `sinais_de_tarefas`)
+    "tarefas_vencidas": "Há {n} tarefa(s) com prazo vencido. Quer ver?",
+    "prazo_proximo": "{n} tarefa(s) vencem nos próximos {dias} dia(s). Quer ver?",
+    "retomar_projeto": "Você tem {n} tarefa(s) em andamento. Quer retomar de onde parou?",
+    "ajuda_contextual": "Parece um bom momento para revisar suas {n} tarefa(s) abertas. Quer ajuda?",
 }
 
 
@@ -82,6 +87,23 @@ class Politica:
 
 
 @dataclass(frozen=True)
+class Revogacao:
+    """O que a revogação conseguiu e o que ela NÃO consegue. Remover das interfaces controladas pela Athena (fila e
+    cartões visíveis) é efetivo; o que o usuário JÁ VIU não é desvisto — nem é afirmado que foi."""
+    removidas_da_fila: int
+    retiradas_da_tela: int
+    ja_vistas: int                   # cartões desta(s) fonte(s) que chegaram a aparecer (irrevogáveis)
+
+    def texto(self) -> str:
+        partes = [f"Parei de usar essa fonte. Tirei {self.removidas_da_fila} sugestão(ões) da fila e "
+                  f"{self.retiradas_da_tela} da tela."]
+        if self.ja_vistas:
+            partes.append(f"As {self.ja_vistas} que você já viu continuam vistas: não dá para desfazer o que já "
+                          "foi mostrado.")
+        return " ".join(partes)
+
+
+@dataclass(frozen=True)
 class Candidata:
     sinal: Sinal
     geracao: int
@@ -113,6 +135,7 @@ class PortaoDeIniciativa:
         self._bloqueados: dict[tuple[str, str], float] = {}        # (fonte, chave) → até quando ("agora não")
         self._revisao_contexto = -1
         self._visiveis: dict[int, Cartao] = {}
+        self._vistos_por_fonte: dict[tuple[str, str], int] = {}     # (fonte, finalidade) → cartões já mostrados
         self._proximo_id = 0
 
     # ── consentimento ──
@@ -124,20 +147,22 @@ class PortaoDeIniciativa:
                 self._geracao += 1
                 self._consentimentos[(fonte, finalidade)] = self._geracao
 
-    def revogar(self, fonte: str | None = None, finalidade: str | None = None) -> int:
-        """Revoga (fonte), (fonte, finalidade) ou tudo. Apaga a fila correspondente e retira cartões visíveis."""
+    def revogar(self, fonte: str | None = None, finalidade: str | None = None) -> Revogacao:
+        """Revoga (fonte), (fonte, finalidade) ou tudo. Apaga a fila correspondente e retira cartões visíveis; informa
+        separadamente o que já foi visto (não revogável)."""
         with self._trava:
             def alvo(f: str, fin: str) -> bool:
                 return (fonte is None or f == fonte) and (finalidade is None or fin == finalidade)
             for k in [k for k in self._consentimentos if alvo(*k)]:
                 del self._consentimentos[k]
-            antes = len(self._fila)
+            antes, visiveis = len(self._fila), len(self._visiveis)
             self._fila = [(s, g) for s, g in self._fila if not alvo(s.fonte, s.finalidade)]
             self._visiveis = {i: c for i, c in self._visiveis.items() if not alvo(c.fonte, c.finalidade)}
+            vistas = sum(n for k, n in self._vistos_por_fonte.items() if alvo(*k))
             if fonte is not None and finalidade is None:
                 self._recuo.pop(fonte, None)
             self._geracao += 1
-            return antes - len(self._fila)
+            return Revogacao(antes - len(self._fila), visiveis - len(self._visiveis), vistas)
 
     # ── entrada ──
     def admitir(self, sinal: Sinal, agora: float) -> str:
@@ -198,6 +223,8 @@ class PortaoDeIniciativa:
                             {"fonte": s.fonte, "finalidade": s.finalidade, "motivo": s.motivo,
                              "criado_em": s.criado_em}, candidata.geracao)
             self._visiveis[cartao.id] = cartao
+            k = (s.fonte, s.finalidade)
+            self._vistos_por_fonte[k] = self._vistos_por_fonte.get(k, 0) + 1
             return cartao
 
     def _escolher(self, c: Contexto, agora: float) -> Candidata | str:
@@ -295,3 +322,30 @@ def _problema(s: object) -> str:
     except (KeyError, IndexError, ValueError):
         return "invalido"
     return ""
+
+
+# ── F07: tarefas da Ariadne → sinais (só CONTAGENS; o título nunca chega ao cartão) ──
+FONTE_TAREFAS = "ariadne"
+
+
+def sinais_de_tarefas(resumo: Mapping[str, int], agora: float, *, validade_s: float = 3600.0,
+                      dias_proximos: int = 3) -> list[Sinal]:
+    """`resumo` = `Tarefas.resumo()` ({abertas, vencidas, prazo_proximo, em_andamento}). Cada sinal precisa de
+    consentimento próprio (fonte "ariadne" + finalidade). Chave por contagem: mudar o número é um sinal novo."""
+    def n(k: str) -> int:
+        v = resumo.get(k, 0)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+    saida = []
+    if n("vencidas"):
+        saida.append(Sinal(FONTE_TAREFAS, "tarefas_vencidas", f"vencidas-{n('vencidas')}", agora, validade_s, "util",
+                           "prazo_vencido", {"n": n("vencidas")}))
+    if n("prazo_proximo"):
+        saida.append(Sinal(FONTE_TAREFAS, "prazo_proximo", f"proximo-{n('prazo_proximo')}", agora, validade_s, "util",
+                           "prazo_proximo", {"n": n("prazo_proximo"), "dias": dias_proximos}))
+    if n("em_andamento"):
+        saida.append(Sinal(FONTE_TAREFAS, "retomar_projeto", f"andamento-{n('em_andamento')}", agora, validade_s,
+                           "info", "tarefa_em_andamento", {"n": n("em_andamento")}))
+    if n("abertas") and not saida:
+        saida.append(Sinal(FONTE_TAREFAS, "tarefas_abertas", f"abertas-{n('abertas')}", agora, validade_s, "info",
+                           "tarefas_abertas", {"n": n("abertas")}))
+    return saida

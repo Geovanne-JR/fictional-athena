@@ -57,8 +57,10 @@ def test_revogar_apaga_a_fila_e_retira_cartao_visivel():
     p.admitir(sinal("b"), 0)
     cartao = mostrar(p, ctx(), 10)
     assert isinstance(cartao, Cartao) and p.vigente(cartao)
-    assert p.revogar("relogio_sintetico") == 1
+    r = p.revogar("relogio_sintetico")
+    assert (r.removidas_da_fila, r.retiradas_da_tela, r.ja_vistas) == (1, 1, 1)
     assert not p.vigente(cartao) and p.resumo()["na_fila"] == 0
+    assert "já viu continuam vistas" in r.texto()          # não alega desfazer o que já foi mostrado
 
 
 def test_revogacao_entre_escolha_e_apresentacao_cancela():

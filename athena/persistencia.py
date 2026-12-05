@@ -31,7 +31,8 @@ from . import privacidade
 from .privacidade import Classe, RegistroPrivacidade
 from .resultado import Desfecho, Resultado
 
-VERSAO_ESQUEMA = 3   # IDs de obrigações confirmadas nunca se repetem na vida deste banco
+VERSAO_ESQUEMA = 4   # v3: IDs de obrigações nunca se repetem · v4 (F07, experimental): tarefas da Ariadne
+VERSOES_MIGRAVEIS = ("3",)   # v3 → v4 é aditiva (só tabelas novas), na MESMA transação da abertura
 NORMALIZACAO = "n1"
 NOME = "memoria"
 MAX_VALOR, MAX_CHAVE, MAX_ORIGEM = 500, 100, 2000
@@ -58,6 +59,16 @@ _ESQUEMA = (
     # Cada obrigação tem identidade própria: um checkpoint só quita as que já existiam quando começou.
     "CREATE TABLE IF NOT EXISTS limpezas(id INTEGER PRIMARY KEY AUTOINCREMENT, criado REAL NOT NULL,"
     " tentativas INTEGER NOT NULL DEFAULT 0)",
+    # v4 — F07 Ariadne (F-ADR-010): tarefas DECLARADAS pelo usuário. Proveniência por CAMPO vigente (a última
+    # declaração explícita de cada campo aponta para uma linha de `origens`); nada de histórico de valores.
+    "CREATE TABLE IF NOT EXISTS tarefas(id INTEGER PRIMARY KEY, titulo TEXT NOT NULL, titulo_norm TEXT NOT NULL,"
+    " projeto TEXT NOT NULL DEFAULT '', projeto_norm TEXT NOT NULL DEFAULT '', prazo TEXT NOT NULL DEFAULT '',"
+    " prioridade TEXT NOT NULL DEFAULT '' CHECK (prioridade IN ('', 'baixa', 'media', 'alta')),"
+    " estado TEXT NOT NULL CHECK (estado IN ('aberta', 'em_andamento', 'concluida', 'cancelada')),"
+    " criado REAL NOT NULL, atualizado REAL NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS tarefa_campos(tarefa_id INTEGER NOT NULL REFERENCES tarefas(id) ON DELETE CASCADE,"
+    " campo TEXT NOT NULL CHECK (campo IN ('titulo', 'projeto', 'prazo', 'prioridade', 'estado')),"
+    " origem_id INTEGER NOT NULL REFERENCES origens(id), criado REAL NOT NULL, PRIMARY KEY (tarefa_id, campo))",
 )
 
 
@@ -255,7 +266,8 @@ class Armazem:
             meta = dict(db.execute("SELECT chave, valor FROM meta").fetchall())
             caminho = self._caminho_chave()
             if "chave_impressao" not in meta:
-                if _um(db.execute("SELECT (SELECT COUNT(*) FROM fatos) + (SELECT COUNT(*) FROM exclusoes)"))[0]:
+                if _um(db.execute("SELECT (SELECT COUNT(*) FROM fatos) + (SELECT COUNT(*) FROM exclusoes)"
+                                  " + (SELECT COUNT(*) FROM tarefas)"))[0]:
                     raise ErroArmazem("banco com dados e sem impressão de chave: recusando abrir")
                 chave = caminho.read_bytes() if caminho.exists() else b""
                 if len(chave) != 32:
@@ -266,7 +278,11 @@ class Armazem:
                     ("chave_impressao", _impressao(chave)), ("criado", repr(time.time()))])
                 self._queda("init:antes_commit")
             else:
-                if meta.get("esquema_versao") != str(VERSAO_ESQUEMA):
+                if meta.get("esquema_versao") in VERSOES_MIGRAVEIS:
+                    # migração aditiva: as tabelas novas já foram criadas acima, nesta mesma transação
+                    db.execute("UPDATE meta SET valor=? WHERE chave='esquema_versao'", (str(VERSAO_ESQUEMA),))
+                    self._queda("init:migracao")
+                elif meta.get("esquema_versao") != str(VERSAO_ESQUEMA):
                     raise ErroArmazem("versão de esquema desconhecida")
                 if not caminho.exists():
                     raise ErroArmazem("chave HMAC ausente: tombstones não podem ser conferidos")
@@ -755,7 +771,8 @@ class Armazem:
             if con.execute("PRAGMA foreign_key_check").fetchall():
                 problemas.append("referencia_quebrada")
             if _um(con.execute("SELECT COUNT(*) FROM origens o WHERE NOT EXISTS "
-                               "(SELECT 1 FROM fatos f WHERE f.origem_id=o.id)"))[0]:
+                               "(SELECT 1 FROM fatos f WHERE f.origem_id=o.id) AND NOT EXISTS "
+                               "(SELECT 1 FROM tarefa_campos c WHERE c.origem_id=o.id)"))[0]:
                 problemas.append("origem_sem_fato")
             exclusoes = {d for (d,) in con.execute("SELECT digest FROM exclusoes")}
             for valor, d in con.execute("SELECT valor, digest FROM fatos").fetchall():

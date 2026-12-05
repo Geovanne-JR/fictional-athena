@@ -51,11 +51,13 @@ OBS_DESFECHO = {
 EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}, "pc": {"pc"},
          "escrita": {"gravacao"},  # F03.1: "anotei" só com gravação confirmada pelo armazém
          # F03.3: esquecer/corrigir só acontece pelo NÚCLEO (turno sem o modelo); dita pelo modelo, é sem evidência
-         "manutencao": {"esquecimento"}}
+         "manutencao": {"esquecimento"},
+         # F07: criar/alterar tarefa só acontece pelo NÚCLEO (turno sem o modelo); dita pelo modelo, é sem evidência
+         "tarefa": {"tarefa"}}
 DESCRICAO_CATEGORIA = {"busca": "pesquisa", "leitura": "leitura de página", "web": "pesquisa na internet",
                        "pc": "leitura do PC", "escrita": "anotação ou gravação", "qualquer": "verificação",
                        "fonte": "fonte que não veio dos resultados", "tentativa": "tentativa de pesquisa",
-                       "manutencao": "alteração da memória"}
+                       "manutencao": "alteração da memória", "tarefa": "alteração de tarefas"}
 
 
 @dataclass(frozen=True)

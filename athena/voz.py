@@ -51,10 +51,12 @@ MAX_TRECHOS_FALA = 12          # uma resposta (evento) acima disso não é falad
 MAX_CARACTERES_FALA = 1200
 MAX_CARACTERES_TRECHO = 260
 
-FRASE_NA_TELA = "Deixei a resposta na tela."
-FRASE_LONGA = "A resposta é longa; deixei na tela."
+# F07: nenhuma frase fixa ALEGA que algo apareceu na tela — a voz não tem confirmação de exibição (só o cliente
+# que desenha saberia). Elas dizem a regra ("vai só por escrito"), não um fato de entrega.
+FRASE_NA_TELA = "Essa resposta vai só por escrito."
+FRASE_LONGA = "A resposta é longa; vai só por escrito."
 FRASE_ERRO = "Deu um problema aqui do meu lado."
-FRASE_CODIGO = "O código está na tela."
+FRASE_CODIGO = "O código vai só por escrito."
 CANAIS_FALAVEIS = frozenset({"resposta"})
 CANAIS_SO_NA_TELA = frozenset({"memoria", "resposta_memoria"})
 
