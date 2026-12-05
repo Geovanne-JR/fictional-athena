@@ -26,6 +26,9 @@ from .config import Config
 class Evento:
     tipo: str  # "texto" | "pensamento" | "ferramentas" | "ferramenta" | "metricas" | "aviso"
     dado: Any = None
+    # F05 (F-ADR-008): finalidade de um `texto` JÁ aprovado. Só "resposta" pode ir para a voz; "rodape" (fontes),
+    # "memoria" (turnos de memória) e "resposta_memoria" (derivada de fatos) só aparecem na tela; "" = não falar.
+    canal: str = ""
 
 
 @dataclass

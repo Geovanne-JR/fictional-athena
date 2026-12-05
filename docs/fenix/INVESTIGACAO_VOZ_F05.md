@@ -43,6 +43,31 @@ Descartados para o produto: Chatterbox (aposentado), F5-TTS PT-BR e XTTS-v2 (nã
 - **Microfone (STT):** fora desta etapa; quando vier, ativação explícita, nada contínuo, áudio bruto descartado.
 - Etapas: F05.0 benchmark → F05.1 TTS de leitura das respostas no terminal/HUD com botão de parar → F05.2 estilos → F05.3 STT com ativação explícita.
 
+## 7. Conferência nas fontes primárias (05/12/2026) e benchmark preparado
+Lido da API pública do Hugging Face (metadados, nenhum peso baixado) e dos READMEs/pyproject oficiais:
+
+| | Kokoro-82M | Qwen3-TTS 1.7B VoiceDesign | Qwen3-TTS 1.7B CustomVoice | Qwen3-TTS 0.6B CustomVoice |
+|---|---|---|---|---|
+| Download necessário | **~328 MB** (`kokoro-v1_0.pth` 327,2 MB + `voices/pf_dora.pt` 0,52 MB + config) | **~4,5 GB** (`model.safetensors` 3.833 MB + `speech_tokenizer` 682 MB) | ~4,5 GB (idem) | ~2,5 GB (1.812 + 682 MB) |
+| Licença (cartão) | Apache-2.0 | Apache-2.0 | Apache-2.0 | Apache-2.0 |
+| PT-BR | sim: `lang_code='p'`, vozes `pf_dora` (única feminina), `pm_alex`, `pm_santa`; **sem nota de qualidade publicada** para PT-BR | português entre os 10 idiomas; voz **desenhada por descrição** (é o caminho para uma voz feminina brasileira) | português suportado, mas **nenhuma das 9 locutoras é nativa de português** (chinês, inglês, japonês, coreano) | idem, sem controle por instrução |
+| Requisitos | Python 3.10–3.13, `torch`, `misaki[en]`; **espeak-ng instalado no Windows (MSI oficial)** para PT-BR | Python 3.12 recomendado em ambiente isolado; `transformers==4.57.3`, `accelerate`, `torchaudio`, `librosa`, `sox`, `onnxruntime`; GPU CUDA; FlashAttention 2 recomendado (difícil no Windows; sem ela, mais VRAM) | idem | idem |
+| Observação do autor | qualidade cai em falas curtas (< 10–20 tokens) e corre em falas longas (> 400 tokens): o ideal é 100–200 tokens por trecho | latência de streaming "a partir de 97 ms" (declarada pelo autor, em GPU de servidor) | — | — |
+
+Consequências para o desenho:
+- O Kokoro prefere trechos médios: o adaptador do Kokoro deve **juntar frases curtas** até ~100–200 tokens antes de sintetizar (a `Voz` já aceita trechos de até 260 caracteres; a junção é do adaptador do motor, não do controle).
+- O Qwen 1.7B, sem FlashAttention no Windows, provavelmente não cabe junto com o Gemma (≈10 GB): o benchmark mede as três estratégias do §2 antes de qualquer conclusão.
+- Nenhum dos dois exige serviço pago.
+
+**Benchmark preparado (nada baixado):** corpus sintético `experimentos/f05_voz/benchmark/corpus_ptbr.json` (66 itens, 11 categorias: casual, longa, técnica, números/datas, siglas, humor, aula, alerta, pergunta, estrangeirismos, frases fixas) e `medir_tts.py` (motores `tons`, `kokoro`, `qwen-design`; força modo offline; recusa sem a pasta local; mede síntese p50/p95, RTF, RAM, VRAM; WAVs com nomes embaralhados + `chave.json` para avaliação cega; resultados fora do repositório). Ensaio com o motor `tons` executado (12 itens, ok). **Pendente do Gegê:** autorizar o download do Kokoro (~328 MB + espeak-ng) e/ou do Qwen 1.7B VoiceDesign (~4,5 GB, ambiente Python separado).
+
+**Arquitetura experimental implementada (F05.0-arq):** `athena/voz.py` (controle agnóstico, fila limitada, cancelamento por geração, estados honestos, reprodução Windows só com biblioteca padrão, demonstração com bipes) e o contrato de reações (`athena/reacoes.py`, `docs/fenix/CONTRATO_REACOES.md`). Decisão: `docs/decisoes/propostas/F-ADR-008-voz-e-reacoes.md`. Parada medida no reprodutor real: ~12 ms após o pedido.
+
+## Fontes primárias conferidas (05/12/2026)
+- Metadados (tamanho por arquivo, licença, idiomas): `https://huggingface.co/api/models/<id>?blobs=true` para `hexgrad/Kokoro-82M` (sha f3ff3571791e), `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` (5ecdb67327fd), `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` (0c0e3051f131), `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` (85e237c12c02), `Qwen/Qwen3-TTS-Tokenizer-12Hz` (7dd38ad4e9ba).
+- [README do kokoro (hexgrad/kokoro)](https://github.com/hexgrad/kokoro/blob/main/README.md) e seu `pyproject.toml`; [VOICES.md do Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
+- [README do Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS/blob/main/README.md) (idiomas, locutoras e idioma nativo, instalação) e seu `pyproject.toml` (dependências, licença).
+
 ## Fontes consultadas (04/12/2026)
 - Qwen3-TTS: [README oficial](https://raw.githubusercontent.com/QwenLM/Qwen3-TTS/HEAD/README.md), [cartão 1.7B-CustomVoice (apache-2.0)](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/blob/main/README.md), [relatório técnico arXiv 2601.15621](https://arxiv.org/abs/2601.15621), [estimativa de VRAM (terceiros)](https://dev.to/gary_yan_86eb77d35e0070f5/qwen3-tts-the-open-source-text-to-speech-revolution-in-2026-3466)
 - Kokoro: [voz pf_dora no repositório hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/voices/pf_dora.pt), [vozes PT-BR (fal.ai)](https://fal.ai/models/fal-ai/kokoro/brazilian-portuguese), [nota de qualidade de terceiros](https://offlinetts.com/voice/pf-dora/), [licenças comparadas](https://www.yaps.ai/blog/best-local-tts-models)

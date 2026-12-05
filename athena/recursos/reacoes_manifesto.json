@@ -1,0 +1,21 @@
+{
+  "versao": 1,
+  "_leia": "Manifesto de recursos das reações (F-ADR-008). Sem arte ainda: toda expressão cai na ilustração embutida do cliente. Para adicionar arte, liste em 'recursos' arquivos RELATIVOS à pasta do acervo (png/jpg/webp, gif, mp4/webm mudos). Não mexa no código. Ver docs/fenix/CONTRATO_REACOES.md.",
+  "transicao_ms": 180,
+  "expressoes": {
+    "neutra": {"recursos": []},
+    "foco": {"recursos": [], "alternativas": ["neutra"]},
+    "reflexiva": {"recursos": [], "alternativas": ["foco"]},
+    "falando": {"recursos": [], "alternativas": ["neutra"]},
+    "ausente": {"recursos": [], "alternativas": ["neutra"]},
+    "alerta": {"recursos": [], "alternativas": ["seria"]},
+    "confirmacao": {"recursos": [], "alternativas": ["acolhedora"], "duracao_ms": 700},
+    "recusa": {"recursos": [], "alternativas": ["seria"], "duracao_ms": 700},
+    "falha": {"recursos": [], "alternativas": ["alerta"], "duracao_ms": 900},
+    "fontes": {"recursos": [], "alternativas": ["curiosa", "foco"], "duracao_ms": 600},
+    "acolhedora": {"recursos": [], "alternativas": ["neutra"]},
+    "curiosa": {"recursos": [], "alternativas": ["neutra"]},
+    "humor_leve": {"recursos": [], "alternativas": ["acolhedora"]},
+    "seria": {"recursos": [], "alternativas": ["foco"]}
+  }
+}

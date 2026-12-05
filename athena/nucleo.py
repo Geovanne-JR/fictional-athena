@@ -389,7 +389,7 @@ class Athena:
         Esquecimento confirmado antes não aparece; pedido durante espera a publicação. Indisponível ≠ vazia."""
         def fim(resposta: str, r: Resultado) -> Iterator[Evento]:
             yield Evento("desfecho", {**r.evento(), "operacao": "consultar"})
-            yield Evento("texto", resposta)
+            yield Evento("texto", resposta, "memoria")
         if not self.cfg.memoria_captura:
             yield from fim(RESPOSTA_CONSULTA_DESLIGADA, Resultado("memoria", Desfecho.INDISPONIVEL, {}, "memoria_desligada"))
         elif not d.permitido:
@@ -445,7 +445,7 @@ class Athena:
         sem o valor do fato. No histórico também fica só o marcador: o fato não volta ao modelo por ali
         (quem o traz de volta, se ligado, é a recuperação, pela barreira do armazém)."""
         yield Evento("desfecho", {**r.evento(), "operacao": operacao})   # F04.0: operação tipada (Codex)
-        yield Evento("texto", resposta)
+        yield Evento("texto", resposta, "memoria")
         self.memoria.adicionar_turno([{"role": "user", "content": marcador},
                                       {"role": "assistant", "content": resposta}])
         self.motor.salvar()
@@ -690,7 +690,8 @@ class Athena:
                 else:
                     yield ev
             if pronto := filtro.liberar():
-                yield Evento("texto", pronto)
+                # F05: canal marca a finalidade (lista de permissão da voz); derivada de fatos não vai para o alto-falante
+                yield Evento("texto", pronto, "resposta_memoria" if self._entregues_na_rodada else "resposta")
             rodape = ""
             if fontes is not None and not chamadas and filtro.exibido and not filtro.falhou:
                 try:  # lista montada dos resultados recebidos; título externo também passa pela sanitização
@@ -698,7 +699,7 @@ class Athena:
                 except Exception:  # noqa: BLE001 — sem lista é melhor que lista não conferida
                     rodape = ""
                 if rodape:
-                    yield Evento("texto", rodape)
+                    yield Evento("texto", rodape, "rodape")
                     try:  # F04.0: mesma lista, estruturada (o rodapé em texto continua para clientes antigos)
                         estruturadas = [self._fonte_publicavel(f) for f in fontes.estruturadas(filtro.exibido)]
                     except Exception:  # noqa: BLE001

@@ -20,6 +20,8 @@ from dataclasses import asdict, dataclass, field, replace
 SESSOES = ("desconhecida", "pronta", "ocupada", "indisponivel")
 FASES = ("ociosa", "enviando", "processando", "refletindo", "respondendo")
 OPERACOES_MEMORIA = ("capturar", "esquecer", "corrigir", "consultar")
+FALAS = ("ociosa", "sintetizando", "falando", "mudo")                     # estados da voz (athena/voz.py)
+DESFECHOS_FALA = ("", "concluida", "cancelada", "falhou", "recusada")
 _CAMPOS_FONTE = ("ref", "titulo", "site", "url", "publicada_em", "consultado_em", "origem")
 
 
@@ -58,6 +60,10 @@ class Quadro:
     capacidades: dict = field(default_factory=dict)        # vazio = desconhecidas
     erro: str = ""                                          # escopo do erro: sessao | turno | ""
     recusa: str = ""                                        # "ocupada": o último envio foi recusado (Codex F04.1)
+    # F05 (F-ADR-008): estado REAL da voz, de sessão (a fala continua depois do `fim`). "" = sem voz.
+    fala: str = ""                                          # "" | ociosa | sintetizando | falando | mudo
+    fala_desfecho: str = ""                                 # "" | concluida | cancelada | falhou | recusada
+    fala_motivo: str = ""                                   # código fixo (falha_sintese, limite_excedido, ...)
 
     @property
     def sem_desfecho(self) -> tuple[str, ...]:
@@ -103,6 +109,36 @@ class Projecao:
         self.quadro = Quadro()
         self._ultimo_seq: dict[str, int] = {}
         self._turnos_vistos: set[str] = set()
+        self._revisao_voz = -1
+        self._instancia_voz = ""
+        self._instancias_velhas: set[str] = set()
+        self._sessao_id = ""          # id da sessão anunciado no `inicio` (o quadro só guarda o status)
+
+    def _voz(self, q: Quadro, dado: dict) -> Quadro:
+        """Estado da voz (de SESSÃO: vale fora da fase do turno). Revisão monotônica por instância da voz;
+        ignorado com a sessão indisponível, de outra sessão ou de outro turno; atividade (sintetizando/falando)
+        exige o turno atual (revisão Codex F05)."""
+        rev, estado = dado.get("revisao"), dado.get("estado")
+        if not isinstance(rev, int) or isinstance(rev, bool) or estado not in FALAS or q.sessao == "indisponivel":
+            return q
+        instancia = dado.get("instancia") if isinstance(dado.get("instancia"), str) else ""
+        if instancia in self._instancias_velhas:
+            return q                                                    # instância substituída: atrasada
+        if instancia != self._instancia_voz:
+            if self._instancia_voz:
+                self._instancias_velhas.add(self._instancia_voz)
+            self._instancia_voz, self._revisao_voz = instancia, -1      # outra instância: revisões recomeçam
+        if rev <= self._revisao_voz:
+            return q
+        turno, sessao = dado.get("turno") or "", dado.get("sessao") or ""
+        if (turno and turno != q.turno) or (sessao and self._sessao_id and sessao != self._sessao_id):
+            return q
+        if estado in ("sintetizando", "falando") and not (turno and turno == q.turno):
+            return q
+        self._revisao_voz = rev
+        desfecho = dado.get("desfecho") if dado.get("desfecho") in DESFECHOS_FALA else ""
+        motivo = dado.get("motivo") if isinstance(dado.get("motivo"), str) else ""
+        return replace(q, fala=estado, fala_desfecho=desfecho, fala_motivo=motivo[:40])
 
     def _fora_do_turno(self, msg: dict) -> bool:
         turno = msg.get("turno")
@@ -118,7 +154,9 @@ class Projecao:
 
     def aplicar(self, msg: dict) -> Quadro:
         q, tipo, dado = self.quadro, msg.get("tipo"), msg.get("dado")
-        if tipo == "capacidades" and isinstance(dado, dict):
+        if tipo == "voz" and isinstance(dado, dict):
+            q = self._voz(q, dado)
+        elif tipo == "capacidades" and isinstance(dado, dict):
             q = replace(q, capacidades={k: v for k, v in dado.items() if isinstance(k, str)})
         elif tipo == "pronta":
             ocupada = isinstance(dado, dict) and bool(dado.get("ocupada"))
@@ -135,7 +173,10 @@ class Projecao:
             if not em_turno and not (turno and turno in self._turnos_vistos):   # id já visto: atrasado/repetido
                 if turno:
                     self._turnos_vistos.add(turno)
-                q = Quadro(sessao="pronta", fase="processando", turno=turno, capacidades=q.capacidades)
+                self._sessao_id = str(dado.get("sessao") or "") if isinstance(dado, dict) else ""
+                # a voz é de sessão: mudo continua mudo; o resto recomeça ociosa (o turno novo invalida a fala velha)
+                q = Quadro(sessao="pronta", fase="processando", turno=turno, capacidades=q.capacidades,
+                           fala="" if not q.fala else ("mudo" if q.fala == "mudo" else "ociosa"))
         elif tipo == "desconexao" or (tipo == "erro" and _escopo(msg) == "sessao"):
             q = self._encerrar(q, tipo, {"escopo": _escopo(msg)})          # da SESSÃO: vale sempre
         elif tipo in ("fim", "erro"):
@@ -163,7 +204,7 @@ class Projecao:
                            conclusao="falhou" if em_turno else q.conclusao)
         # desconexao: o que já chegou fica; o desfecho do turno passa a ser desconhecido; capacidades também
         return replace(q, sessao="indisponivel", fase="ociosa", refletindo=False, erro="sessao", capacidades={},
-                       conclusao="desconhecida" if em_turno else q.conclusao)
+                       conclusao="desconhecida" if em_turno else q.conclusao, fala="", fala_desfecho="", fala_motivo="")
 
     @staticmethod
     def _no_turno(q: Quadro, tipo: str, dado) -> Quadro:
