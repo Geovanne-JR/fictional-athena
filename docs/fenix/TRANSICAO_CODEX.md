@@ -20,7 +20,7 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 
 | `fenix/f10-candidata` | `fc6f266` | `athena-f10` | candidata integrada (portão + painel), avaliação da Fragmentada com o Gemma, política de autorização do Code, restauração sem ressuscitar esquecidos, contratos voz/visual, roteiro de avaliação | experimental, desligado; **toca o servidor** (`mensagem_do_evento`) |
 | `fenix/f11-maturidade` | `e49c0c5` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
-| `fenix/f12-prealfa` | ver `git log -1` | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
+| `fenix/f12-prealfa` | `cf8d242` (+ docs) | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
 
 Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa`. **A árvore mais recente é a `f12`; toda nova fatia parte dela.**
 
@@ -144,7 +144,7 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
   | `f09` | 1882 |
 | `f10` | 1948 |
 | `f11` | 2010 aprovados + 2 xfail estritos (limite da retenção), 0 rede externa (05/12) |
-| `f12` | ver STATUS (05/12) |
+| `f12` (`cf8d242`) | 2062 aprovados, 0 xfail, 0 rede externa (05/12) |
 
 - **Demonstrações:** `python experimentos/f05_voz/demo_voz.py` (bipes) · `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo estiver defasado).
 - **Desempenho:** `python scripts/desempenho/medir_desempenho.py [--gemma]` · `python scripts/desempenho/investigar_carga_fria.py`.
