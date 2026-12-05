@@ -69,6 +69,9 @@ _ESQUEMA = (
     "CREATE TABLE IF NOT EXISTS tarefa_campos(tarefa_id INTEGER NOT NULL REFERENCES tarefas(id) ON DELETE CASCADE,"
     " campo TEXT NOT NULL CHECK (campo IN ('titulo', 'projeto', 'prazo', 'prioridade', 'estado')),"
     " origem_id INTEGER NOT NULL REFERENCES origens(id), criado REAL NOT NULL, PRIMARY KEY (tarefa_id, campo))",
+    # Recibo de operação (Codex): prova que UMA operação efetivou, para conferir uma confirmação perdida sem
+    # confundir com outra do mesmo turno. Sem valor pessoal; sem FK (sobrevive ao apagamento da tarefa); 24 h.
+    "CREATE TABLE IF NOT EXISTS recibos(operacao TEXT PRIMARY KEY, tarefa_id INTEGER NOT NULL, criado REAL NOT NULL)",
 )
 
 
@@ -266,6 +269,8 @@ class Armazem:
             meta = dict(db.execute("SELECT chave, valor FROM meta").fetchall())
             caminho = self._caminho_chave()
             if "chave_impressao" not in meta:
+                if meta.get("esquema_versao", str(VERSAO_ESQUEMA)) not in (str(VERSAO_ESQUEMA), *VERSOES_MIGRAVEIS):
+                    raise ErroArmazem("versão de esquema desconhecida (banco sem impressão)")   # revisão Codex
                 if _um(db.execute("SELECT (SELECT COUNT(*) FROM fatos) + (SELECT COUNT(*) FROM exclusoes)"
                                   " + (SELECT COUNT(*) FROM tarefas)"))[0]:
                     raise ErroArmazem("banco com dados e sem impressão de chave: recusando abrir")

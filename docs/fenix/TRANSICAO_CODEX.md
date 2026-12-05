@@ -14,9 +14,11 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. **Commits e pushes de 04/12 autori
 | `fenix/f03-memoria` | `942fe8d` | `athena-f03-memoria` | F01.2 r5 + F03.1–F03.3 | experimental |
 | `fenix/integracao` | `64ac0a2` | — | merge `3556056` (f02-lab + f03) + F03.4 + encerramento F02/F03 + ratificação F03.2 | experimental; código idêntico a `3556056` (o `64ac0a2` só acrescenta documentação), validado com 1423; a auditoria passou para `f04-hud` |
 | `fenix/f04-hud` | `f6d7270` (+ documentação `6b5d055` + correção do acervo do HUD `ac84faa`) | `athena-integracao` | integração + F04.0 + F04.1 (HUD ligado ao servidor) + investigação F05 | experimental; **árvore da auditoria consolidada = `f6d7270`** (não mexer) |
-| `fenix/f05-voz` | ver `git log -1 fenix/f05-voz` | `athena-f05-voz` | a partir de `ac84faa`: arquitetura experimental da voz (F05.0-arq), contrato de reações, benchmark preparado, desempenho | experimental (código de voz NÃO ligado ao servidor/terminal) |
+| `fenix/f05-voz` | `5bf8a30` | `athena-f05-voz` | a partir de `ac84faa`: arquitetura experimental da voz (F05.0-arq), contrato de reações, benchmark preparado, desempenho | experimental (código de voz NÃO ligado ao servidor/terminal) |
 
-Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz`.
+| `fenix/f07-ariadne` | ver `git log -1 fenix/f07-ariadne` | `athena-f07-ariadne` | a partir de `5bf8a30`: Ariadne (tarefas), autoconhecimento, iniciativa por tarefas, investigação da carga a frio | experimental, desligado por padrão; **toca o armazém (esquema v4)** |
+
+Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne`. Tudo depois de `f6d7270` está listado em `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`.
 
 ## 2. Arquitetura atual (o que existe e onde)
 - **Núcleo** `athena/nucleo.py` (`Athena._turno`): emite `Evento`s, nunca imprime. Ordem de um turno: Privacy Core aprende proteção → contexto imutável do turno (`privacidade.abrir_turno`, com `PoliticaTurno` do piloto) → manutenção da memória (F03.3) → captura (F03.1) → recuperação (F03.2, se ligada) → busca automática (F02, só sem fato em jogo) → rodadas com o modelo via `_conversar_admitido` → retenção/verificação da saída (`RetencaoDaRodada`, `FontesDoTurno`) → histórico.
@@ -29,6 +31,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - **Memória curta** `athena/memoria.py` (`MemoriaCurta`): marca `_fatos` = pares (id, digest) nas mensagens derivadas; `redigir_derivadas`, `para_modelo(sem_derivadas)`.
 - **Voz (F05, experimental)** `athena/voz.py`: `Voz` (fila limitada, um consumidor, geração/cancelamento, avisos ordenados em thread própria), `AdaptadorDeFala` (lista de permissão por `Evento.canal`), `preparar_fala` (só remove), `SintetizadorSimulado`/`SintetizadorDeTons`, `ReprodutorSimulado`/`ReprodutorWindows` (winsound). Não ligada ao servidor/terminal.
 - **Reações (F04/F05, experimental)** `athena/reacoes.py` + `athena/recursos/reacoes_manifesto.json` + `docs/fenix/CONTRATO_REACOES.md`: IDs estáveis, `Diretor` (prioridade, pulsos, ponte de fala), manifesto com caminhos validados. A projeção (`presenca.py`) ganhou `fala`/`fala_desfecho`/`fala_motivo`.
+- **Ariadne (F07, experimental)** `athena/ariadne.py`: `decidir_tarefa` (gramática da mensagem inteira; relato, pergunta, misto, condicional e embutido são reconhecidos e recusados com motivo) + `Tarefas` (extensão do `Armazem`: tabelas `tarefas`, `tarefa_campos`, `recibos` no esquema v4). Núcleo: `_tarefa` antes da memória, eventos `operacao` + `desfecho` + texto canal `memoria`.
+- **Autoconhecimento** `athena/autoconhecimento.py`: `inventario`, `pergunta_de_capacidade`, `responder`, `fases_de_operacao`.
 - **Iniciativa (F08 v0, prova de conceito)** `athena/iniciativa.py`: `PortaoDeIniciativa` (admitir → proxima → apresentar como barreira; vigente/dispensar/agora_nao/pare), `Contexto.do_quadro`. Só sinais sintéticos; F-ADR-009.
 - **Personalidade v04.2**: `config/persona_v042.md` + diretivas em `athena/prompt.py`/`athena/estado.py` (`personalidade = "v042"` na config de laboratório).
 
@@ -41,6 +45,7 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | F03.2 "entrega = despacho" (F-ADR-006) | **ratificada pelo Gegê em 04/12**, com condições conferidas uma a uma; a config lê `[memoria] recuperacao` (só `true`) |
 | F-ADR-007 HUD/presença (F04.0/F04.1) | proposta; projeção em Python por conexão, apresentação só desenha; presença por assinatura; sessão/turno reservados sob a trava |
 | F-ADR-008 voz e reações (F05.0-arq) | proposta (Claude × Codex comparados; revisão do Codex com achados corrigidos e 1 rejeitado com prova, 1 adiado) |
+| F-ADR-010 Ariadne + autoconhecimento | proposta (Claude × Codex comparados; revisão diferencial com 2 bloqueadores corrigidos) |
 | F-ADR-009 portão de iniciativa + contratos de Ariadne e autoconhecimento | proposta (Claude × Codex comparados; escolhas do Codex adotadas na maioria) |
 | F03.2 fases da entrega | documentadas no F-ADR-006 (ordenação, montagem, envio, recebimento, 1º sinal, indeterminada); só eventos do RECEPTOR soltam a admissão |
 
@@ -61,6 +66,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | Voz só fala texto aprovado com `canal="resposta"` do turno atual; rodapé/memória/derivada de fato nunca (frase fixa); novo turno/interrupção/silêncio/queda invalidam a geração; falha no meio descarta o resto; "falando" só com o reprodutor | `athena/voz.py` (`Voz`, `AdaptadorDeFala`), `Evento.canal` no núcleo | `test_voz`, `test_voz_adaptador`, `test_voz_revisao` |
 | Reação só por evidência (anúncio de ferramenta não celebra); prioridade erro > áudio > pulso > fase > intenção > neutra; manifesto não sai da raiz | `athena/reacoes.py` | `test_reacoes`, `test_voz_revisao` |
 | Iniciativa: sem consentimento vigente nada entra; revogação limpa fila e tela; silêncio/horário quieto/contexto valem para qualquer prioridade; cota contada na apresentação, que revalida tudo | `athena/iniciativa.py` | `test_iniciativa` (+ mutações) |
+| Tarefa só muda por pedido explícito e inequívoco (relato, pergunta, misto, condicional → recusa com motivo); mesmo armazém e proteção da F03; valores fora do modelo, da voz, do histórico e do diário; confirmação só com `Resultado` + evidência `tarefa`; confirmação perdida conferida por recibo | `athena/ariadne.py`, `nucleo._tarefa`, `resultado.EXIGE["tarefa"]` | `test_ariadne`, `test_f07_revisao`, `test_integracao_f07` (+ mutações) |
+| Autoconhecimento não promete: eixos independentes; "desconhecida" nunca vira "disponível" | `athena/autoconhecimento.py` | `test_autoconhecimento`, `test_f07_revisao` |
 | Configuração nunca contorna gate | `config.carregar` (recuperação só com `[memoria] recuperacao = true` booleano; configs versionadas com a memória desligada; capacidades fora do 1º recorte descartadas) | `test_integracao_f02_f03`, `test_memoria_recuperacao` |
 
 ## 5. Funcionalidades
@@ -75,11 +82,13 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 4. Autorizar (ou não) os downloads do benchmark de voz (`docs/fenix/INVESTIGACAO_VOZ_F05.md` §7): Kokoro ~328 MB + espeak-ng; Qwen3-TTS 1.7B VoiceDesign ~4,5 GB em ambiente Python separado. Tudo gratuito; nada baixado ainda.
 5. Aplicar (ou não) a proposta do §10 ao AGENTS.md.
 6. Aprovar o design definitivo do HUD antes de ligar o manifesto de reações a ele (`docs/fenix/CONTRATO_REACOES.md` §5).
+7. Rodar o experimento decisivo da carga a frio depois de horas sem usar a Athena: `python scripts/desempenho/investigar_carga_fria.py --ler-antes --rodadas 2` (`docs/fenix/DESEMPENHO.md`).
+8. Autorizar (com custo) a auditoria do Bob sobre os diferenciais que tocam o armazém (`fenix/f07-ariadne`, esquema v4), quando quiser homologar a Ariadne (`docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`).
 
 ## 7. Testes e comandos de validação
 - Suíte isolada (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1` na raiz (aceita `-Py <python>` e `-Alvos @("tests/x.py")`). Aceite: N passed, 0 failed, `tentativas de rede externa: 0`.
 - O venv que roda todas as árvores hoje: `%USERPROFILE%\Projeto_Olimpo\fictional-athena\.venv\Scripts\python.exe`.
-- Contagens: fundação 838 · `fenix/f02-lab` 1158 · `fenix/f03-memoria` 1014 · `fenix/integracao` (`3556056`) 1423 · `fenix/f04-hud` (`f6d7270`) **1484** · `fenix/f05-voz` (05/12) **1664** (0 falhas, 0 rede externa).
+- Contagens: fundação 838 · `fenix/f02-lab` 1158 · `fenix/f03-memoria` 1014 · `fenix/integracao` (`3556056`) 1423 · `fenix/f04-hud` (`f6d7270`) **1484** · `fenix/f05-voz` `5bf8a30` 1664 · `fenix/f07-ariadne` (05/12) **1785** (0 falhas, 0 rede externa).
 - Demonstração da voz (bipes, sem modelo): `python experimentos/f05_voz/demo_voz.py` (`--mudo` sem som). Ensaio do benchmark: `python experimentos/f05_voz/benchmark/medir_tts.py --motor tons --limite 12`.
 - Vários alvos: `& scripts\isolamento\suite_isolada.ps1 -Py <python> -Alvos @("tests/a.py","tests/b.py")` (array do PowerShell; com vírgula numa string só, o pytest não acha os arquivos).
 - Replays do HUD: `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo versionado estiver defasado).
@@ -109,6 +118,7 @@ F04.1 foi **concluída** (Codex r3 APROVAR COM RESSALVAS; ressalva corrigida e t
 1. **Quando o Gegê rodar o Bob:** registrar `docs/decisoes/011-auditoria-bob-consolidada.md` (custo, parecer integral no checkpoint) e TRIAR cada achado contra o código antes de aceitar (AGENTS.md). Achado aceito → teste que reproduz → correção → suíte isolada → commit na branch de desenvolvimento.
 2. **F05.0 — benchmark de voz** (só com autorização dos downloads): instalar o motor autorizado fora do repositório (`%USERPROFILE%\.athena-voz\`), rodar `experimentos/f05_voz/benchmark/medir_tts.py` com `--modelo-dir`, medir também com o Gemma carregado, entregar os WAVs embaralhados ao Gegê para a avaliação cega. Escrever o adaptador do motor escolhido como um `Sintetizador` (o controle `athena/voz.py` não muda); para o Kokoro, juntar frases curtas em trechos de ~100–200 tokens.
 2b. **F05.1 — ligar a voz ao serviço** (DEPOIS da auditoria do servidor): o serviço cria a `Voz` (desligada por padrão; ativação explícita por conexão), alimenta o `AdaptadorDeFala` com as mesmas mensagens que alimentam a `Projecao` (inclusive `canal`, que o servidor ainda não repassa ao cliente) e publica `EstadoVoz.mensagem()` na projeção; botão de parar/silenciar no HUD.
+2b'. **F07 → próximos passos:** Bob sobre `ae4aff4`+correções (toca o armazém) antes de homologar; depois, ligar ao HUD (lista de tarefas como painel) e o produtor `sinais_de_tarefas` ao portão no serviço. Fora desta fatia: recorrência, lembrete por relógio, notificação externa.
 2c. **F08 v0 → integração (DEPOIS de F05/F06 e da auditoria do servidor):** o serviço cria um `PortaoDeIniciativa` por usuário, alimenta o `Contexto` com a presença da conexão (revisão = contador de quadros), mostra o cartão no HUD (Dispensar / Agora não / Pare) e chama `apresentar()` no ponto de renderização. A primeira fonte real precisa de decisão do Gegê (opt-in explícito) e de auditoria.
 3. **F04.2 (opcional, sem dependência nova):** ícone de bandeja/atalho para abrir `/hud` numa janela pequena do navegador ("modo app"); janela sobreposta a jogos só depois de testes de foco por SO.
 

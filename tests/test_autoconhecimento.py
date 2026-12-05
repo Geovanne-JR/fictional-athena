@@ -22,7 +22,8 @@ def estado(estados, id_):
 # ── C1: os quatro eixos variam de forma independente ──
 def test_existe_mas_desligada():
     e = estado(ak.inventario(cfg(ferramentas_ativas=False)), "buscar_web")
-    assert (e.existe, e.habilitada, e.autorizada, e.saude) == (True, False, "nao", "nao_verificada")
+    # sem política (fundação): autorização é "sim"; quem barra é a HABILITAÇÃO (eixos independentes — Codex)
+    assert (e.existe, e.habilitada, e.autorizada, e.saude) == (True, False, "sim", "nao_verificada")
     assert "desligada nesta configuração" in ak.responder("buscar_web", (e,))
 
 

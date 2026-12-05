@@ -110,6 +110,7 @@ def test_revogar_tira_da_fila_e_da_tela_e_diz_que_o_visto_nao_volta(tarefas):
         p.consentir(FONTE_TAREFAS, x.finalidade)
         p.admitir(x, 0)
     visto = mostrar(p, ctx(0), 10)
+    assert p.confirmar_exibicao(visto)
     r = p.revogar(FONTE_TAREFAS)
     assert (r.removidas_da_fila, r.retiradas_da_tela, r.ja_vistas) == (2, 1, 1)
     assert not p.vigente(visto)

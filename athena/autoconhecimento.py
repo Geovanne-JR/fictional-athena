@@ -64,7 +64,7 @@ def inventario(cfg, politica=None, *, armazem=None, ferramentas_ativas: bool | N
         if not existe:
             autorizada = "nao_se_aplica"
         elif politica is None:
-            autorizada = "sim" if habilitada else "nao"
+            autorizada = "sim"        # fundação: sem recorte de política (habilitação é OUTRO eixo — Codex)
         else:
             autorizada = "sim" if nome in politica.capacidades else "nao"
         saude, obs = "nao_verificada", ""

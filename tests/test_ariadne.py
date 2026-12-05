@@ -91,7 +91,7 @@ def test_conversa_comum_nao_e_comando(texto):
     ("minhas tarefas", "listar", {}), ("quais são as minhas tarefas do projeto TCC?", "listar", {"projeto": "TCC"}),
     ("lista tarefas concluídas", "listar", {"filtro": "concluidas"}), ("o que tá pendente?", "pendencias", {}),
     ("conclui a tarefa #3", "concluir", {"ref": "#3"}), ("cancela a tarefa 4", "cancelar", {"ref": "4"}),
-    ("comecei a tarefa #2", "iniciar", {"ref": "#2"}), ('apaga a tarefa "ligar pro suporte"', "apagar",
+    ("começa a tarefa #2", "iniciar", {"ref": "#2"}), ('apaga a tarefa "ligar pro suporte"', "apagar",
                                                          {"ref": "ligar pro suporte"}),
     ("muda o prazo da tarefa #3 para sexta", "atualizar", {"campo": "prazo", "prazo": "2026-12-11"}),
     ("muda a prioridade da tarefa #3 para baixa", "atualizar", {"campo": "prioridade", "prioridade": "baixa"}),

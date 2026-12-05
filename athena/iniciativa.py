@@ -92,7 +92,7 @@ class Revogacao:
     cartões visíveis) é efetivo; o que o usuário JÁ VIU não é desvisto — nem é afirmado que foi."""
     removidas_da_fila: int
     retiradas_da_tela: int
-    ja_vistas: int                   # cartões desta(s) fonte(s) que chegaram a aparecer (irrevogáveis)
+    ja_vistas: int                   # exibições CONFIRMADAS pelo cliente (irrevogáveis)
 
     def texto(self) -> str:
         partes = [f"Parei de usar essa fonte. Tirei {self.removidas_da_fila} sugestão(ões) da fila e "
@@ -135,7 +135,8 @@ class PortaoDeIniciativa:
         self._bloqueados: dict[tuple[str, str], float] = {}        # (fonte, chave) → até quando ("agora não")
         self._revisao_contexto = -1
         self._visiveis: dict[int, Cartao] = {}
-        self._vistos_por_fonte: dict[tuple[str, str], int] = {}     # (fonte, finalidade) → cartões já mostrados
+        self._vistos_por_fonte: dict[tuple[str, str], int] = {}     # (fonte, finalidade) → exibições CONFIRMADAS
+        self._exibidos: set[int] = set()
         self._proximo_id = 0
 
     # ── consentimento ──
@@ -223,9 +224,18 @@ class PortaoDeIniciativa:
                             {"fonte": s.fonte, "finalidade": s.finalidade, "motivo": s.motivo,
                              "criado_em": s.criado_em}, candidata.geracao)
             self._visiveis[cartao.id] = cartao
-            k = (s.fonte, s.finalidade)
-            self._vistos_por_fonte[k] = self._vistos_por_fonte.get(k, 0) + 1
             return cartao
+
+    def confirmar_exibicao(self, cartao: Cartao) -> bool:
+        """O CLIENTE confirma que desenhou o cartão (revisão Codex). Só isso conta como "já visto" na revogação.
+        Cartão revogado ou respondido antes da confirmação: False (e não conta)."""
+        with self._trava:
+            if cartao.id not in self._visiveis or cartao.id in self._exibidos:
+                return cartao.id in self._exibidos and cartao.id in self._visiveis
+            self._exibidos.add(cartao.id)
+            k = (cartao.fonte, cartao.finalidade)
+            self._vistos_por_fonte[k] = self._vistos_por_fonte.get(k, 0) + 1
+            return True
 
     def _escolher(self, c: Contexto, agora: float) -> Candidata | str:
         if c.revisao < self._revisao_contexto:

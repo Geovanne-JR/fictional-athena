@@ -14,6 +14,7 @@ Nada aqui notifica, agenda, sincroniza ou executa ação externa.
 from __future__ import annotations
 
 import re
+import secrets
 import sqlite3
 import time
 import unicodedata
@@ -51,10 +52,10 @@ _PADROES: list[tuple[str, re.Pattern]] = [
                              r"da\s+tarefa\s+" + _REF + r"\s+(?:para|pra|como)\s+(?P<valor>.+)$", re.I | re.S)),
     ("atualizar_mover", re.compile(_PREFIXO + r"(?:move|mova|mover|passa|passe)\s+(?:a\s+)?tarefa\s+" + _REF
                                    + r"\s+(?:para|pra)\s+o\s+projeto\s+(?P<valor>.+)$", re.I | re.S)),
-    ("concluir", re.compile(_PREFIXO + r"(?:conclui|conclu[ií]|concluir|conclua|terminei|finaliza|finalize|finalizei|"
+    ("concluir", re.compile(_PREFIXO + r"(?:conclui|concluir|conclua|finaliza|finalize|"
                             r"marca como (?:feita|conclu[ií]da))\s+(?:a\s+)?tarefa\s+" + _REF + r"$", re.I | re.S)),
     ("cancelar", re.compile(_PREFIXO + r"(?:cancela|cancele|cancelar)\s+(?:a\s+)?tarefa\s+" + _REF + r"$", re.I | re.S)),
-    ("iniciar", re.compile(_PREFIXO + r"(?:comecei|come[cç]a|comece|come[cç]ar|iniciei|inicia|inicie)\s+(?:a\s+)?tarefa\s+"
+    ("iniciar", re.compile(_PREFIXO + r"(?:come[cç]a|comece|come[cç]ar|inicia|inicie)\s+(?:a\s+)?tarefa\s+"
                            + _REF + r"$", re.I | re.S)),
     ("apagar", re.compile(_PREFIXO + r"(?:apaga|apague|apagar|esquece|esque[cç]a|esquecer|remove|remova|exclui|exclua|"
                           r"deleta|delete)\s+(?:a\s+)?tarefa\s+" + _REF + r"$", re.I | re.S)),
@@ -84,7 +85,15 @@ _COMANDO_EMBUTIDO = re.compile(r"\b(?:cria|crie|criar|adiciona|adicione|registra
                                r"cancelar|apaga|apagar|exclui|excluir|muda|mudar|move|mover)\s+(?:a\s+|uma\s+|nova\s+)?"
                                r"tarefa\b", re.I)
 _OUTRO_PEDIDO = re.compile(r"\b(?:e|depois)\s+(?:pesquisa|pesquise|busca|busque|procura|procure|abre|abra|lê|leia|"
-                           r"anota que|esquece que|manda|mande|envia|envie)\b", re.I)
+                           r"anota que|esquece que|manda|mande|envia|envie|cria|crie|conclui|conclua|cancela|cancele|"
+                           r"apaga|apague|exclui|exclua|muda|mude|move|mova)\b", re.I)
+# Relato no passado ("terminei a tarefa #3") não é ORDEM (Codex): reconhecido, nada muda, e a resposta orienta.
+_RELATO = re.compile(r"^(?:(?:athena|ei|oi)[,!]?\s+)?(?:eu\s+)?(?:j[aá]\s+)?(?P<verbo>terminei|finalizei|conclu[íÍ]|"
+                     r"comecei|iniciei|cancelei|apaguei)\s+(?:a\s+)?tarefa\b", re.I)
+# Pedido educado em forma de pergunta ("você poderia criar a tarefa X?"): reconhecido e RETIDO (não vai ao modelo).
+_EDUCADO = re.compile(r"\b(?:pode|poderia|consegue|conseguiria|d[aá] pra|daria pra)\b", re.I)
+_VERBO_RELATO = {"terminei": "concluir", "finalizei": "concluir", "conclui": "concluir", "comecei": "iniciar",
+                 "iniciei": "iniciar", "cancelei": "cancelar", "apaguei": "apagar"}
 
 
 @dataclass(frozen=True)
@@ -205,9 +214,16 @@ def decidir_tarefa(texto: object, ctx: object, hoje: date | None = None) -> Deci
             and "retom" not in _norm(texto) and "estava fazendo" not in _norm(texto) and "vence" not in _norm(texto):
         return DecisaoTarefa(False)
     limpo = texto.strip()
+    relato = _RELATO.match(limpo)
+    if relato:
+        return DecisaoTarefa(True, operacao=_VERBO_RELATO[_norm(relato.group("verbo"))], motivo="relato")
     op, m = next(((o, p.match(limpo)) for o, p in _PADROES if p.match(limpo)), ("", None))
     if m is None:
         embutido = _COMANDO_EMBUTIDO.search(limpo)
+        if embutido and "?" in limpo and _EDUCADO.search(limpo[:embutido.start()]):
+            verbo = _norm(embutido.group(0).split()[0])
+            return DecisaoTarefa(True, operacao="criar" if verbo.startswith(("cri", "adicion", "registr")) else
+                                 "atualizar", motivo="pergunta")
         if not embutido or "?" in limpo:
             return DecisaoTarefa(False)        # pergunta sobre tarefas ("como crio uma tarefa no Jira?") é conversa
         try:
@@ -232,11 +248,13 @@ def decidir_tarefa(texto: object, ctx: object, hoje: date | None = None) -> Deci
                 return DecisaoTarefa(True, operacao=operacao, motivo="lexico_indisponivel")
             if "?" in limpo:
                 return DecisaoTarefa(True, operacao=operacao, motivo="pergunta")
+            if _OUTRO_PEDIDO.search(_ASPAS.sub("x", limpo)):          # antes da condição: motivo mais preciso
+                return DecisaoTarefa(True, operacao=operacao, motivo="pedido_misto")
             # Hipótese/condição/retratação/citação só importam onde há TEXTO LIVRE (criar, atualizar). Nas operações
             # por referência a gramática é a mensagem inteira e o verbo ("cancela", "apaga") não é retratação.
             if operacao in ("criar", "atualizar") and any(e.tipo in _IMPEDE for e in analise.evidencias):
                 return DecisaoTarefa(True, operacao=operacao, motivo="mensagem_condicional")
-            if _OUTRO_PEDIDO.search(limpo):
+            if _OUTRO_PEDIDO.search(_ASPAS.sub("x", limpo)):
                 return DecisaoTarefa(True, operacao=operacao, motivo="pedido_misto")
             listas = analise.recursos.listas
             registro = ctx.registro.aprender(texto)
@@ -247,6 +265,10 @@ def decidir_tarefa(texto: object, ctx: object, hoje: date | None = None) -> Deci
             mods, motivo = _modificadores(g["resto"], hoje)
             if motivo:
                 return DecisaoTarefa(True, operacao=operacao, motivo=motivo)
+            # B1 (Codex): texto livre FORA das aspas não pode trazer outro comando de tarefa
+            livres = [mods.get("projeto", "")] + ([] if g["resto"].lstrip()[:1] in "\"“" else [mods["titulo"]])
+            if any(_COMANDO_EMBUTIDO.search(x) or re.search(r"\btarefas?\b", x, re.I) for x in livres if x):
+                return DecisaoTarefa(True, operacao=operacao, motivo="pedido_misto")
             for campo, limite in (("titulo", MAX_TITULO), ("projeto", MAX_PROJETO)):
                 if campo in mods and (problema := _campo_ok(mods[campo], limite, listas, registro)):
                     return DecisaoTarefa(True, operacao=operacao, motivo=problema)
@@ -288,7 +310,24 @@ class Tarefas:
 
     # utilitários sob a trava
     def _transacao(self):
-        return _Transacao(self.arm.db, self.arm._queda)
+        return _Transacao(self.arm.db, self.arm._queda, self.arm.fechar)
+
+    def _recibo(self, operacao: str, tarefa: int, agora: float) -> None:
+        """Recibo da operação na MESMA transação (só id aleatório, id da tarefa e hora; nenhum valor pessoal)."""
+        self.arm.db.execute("DELETE FROM recibos WHERE criado < ?", (agora - 86400,))
+        self.arm.db.execute("INSERT INTO recibos(operacao, tarefa_id, criado) VALUES (?,?,?)", (operacao, tarefa, agora))
+
+    def _conferir(self, operacao: str, dados: dict) -> Resultado:
+        """Confirmação perdida no COMMIT: consulta o RECIBO desta operação antes de qualquer nova escrita (Codex)."""
+        try:
+            with self._transacao():
+                linha = _um(self.arm.db.execute("SELECT tarefa_id FROM recibos WHERE operacao=?", (operacao,)))
+        except Exception:  # noqa: BLE001
+            return Resultado(NOME, Desfecho.PENDENTE, {}, "indeterminado")
+        if linha:
+            return Resultado(NOME, Desfecho.CONFIRMADO, {**dados, "tarefa": linha[0]}, "verificado_apos_erro",
+                             evidencias=frozenset({"tarefa"}))
+        return Resultado(NOME, Desfecho.FALHOU, {}, "nao_gravada")
 
     def _origem(self, turno: str, canal: str, origem_limpa: str) -> int:
         return self.arm.db.execute("INSERT INTO origens(turno, tipo, canal, texto_hmac, criado) VALUES (?,?,?,?,?)",
@@ -298,19 +337,19 @@ class Tarefas:
     def _resolver(self, ref: str, estados: tuple[str, ...] | None = None) -> tuple[int | None, str]:
         """#id/número → essa tarefa; título → só se for ÚNICO (entre as do estado pedido). (id, motivo)."""
         db = self.arm.db
-        filtro = f" AND estado IN ({','.join('?' * len(estados))})" if estados else ""
-        args = list(estados or ())
         r = ref.strip().lstrip("#")
         if r.isdigit():
-            linha = _um(db.execute(f"SELECT id FROM tarefas WHERE id=?{filtro}", [int(r), *args]))
-            if linha:
-                return linha[0], ""
-            existe = _um(db.execute("SELECT estado FROM tarefas WHERE id=?", (int(r),)))
-            return None, "estado_invalido" if existe else "nao_encontrada"
-        ids = [i for (i,) in db.execute(f"SELECT id FROM tarefas WHERE titulo_norm=?{filtro}", [_norm(r), *args])]
-        if len(ids) == 1:
-            return ids[0], ""
-        return None, "ambigua" if ids else "nao_encontrada"
+            linhas = db.execute("SELECT id, estado FROM tarefas WHERE id=?", (int(r),)).fetchall()
+        else:   # identidade no conjunto INTEIRO (Codex): o estado não desempata nome repetido
+            linhas = db.execute("SELECT id, estado FROM tarefas WHERE titulo_norm=?", (_norm(r),)).fetchall()
+        if not linhas:
+            return None, "nao_encontrada"
+        if len(linhas) > 1:
+            return None, "ambigua"
+        tid, estado = linhas[0]
+        if estados and estado not in estados:
+            return None, "estado_invalido"
+        return tid, ""
 
     def _validar(self, campos: tuple[str, ...], origem: str, turno: str, canal: str) -> Resultado | str:
         if not self.arm.aberto:
@@ -334,7 +373,7 @@ class Tarefas:
         v = self._validar((titulo, projeto), origem, turno, canal)
         if isinstance(v, Resultado):
             return v
-        agora = time.time()
+        agora, op = time.time(), secrets.token_hex(16)
         try:
             with self._transacao():
                 oid = self._origem(turno, canal, v)
@@ -349,26 +388,14 @@ class Tarefas:
                                         [(tid, c, oid, agora) for c in campos])
                 self.arm.db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('tarefa_criada', 1, ?)",
                                     (agora,))
+                self._recibo(op, tid, agora)
                 self.arm._queda("tarefa:antes_commit")
         except _CommitIncerto:
-            return self._conferir_criacao(turno)
+            return self._conferir(op, {})
         except sqlite3.Error as exc:
             return _falha(exc)
         self.arm._queda("tarefa:apos_commit")
         return Resultado(NOME, Desfecho.CONFIRMADO, {"tarefa": tid}, evidencias=frozenset({"tarefa"}))
-
-    def _conferir_criacao(self, turno: str) -> Resultado:
-        """Confirmação perdida no COMMIT: consulta o banco ANTES de qualquer nova escrita (Codex)."""
-        try:
-            with self._transacao():
-                linha = _um(self.arm.db.execute(
-                    "SELECT c.tarefa_id FROM tarefa_campos c JOIN origens o ON o.id = c.origem_id"
-                    " WHERE o.turno=? AND c.campo='titulo' ORDER BY c.tarefa_id DESC LIMIT 1", (turno,)))
-        except Exception:  # noqa: BLE001
-            return Resultado(NOME, Desfecho.PENDENTE, {}, "indeterminado")
-        if linha:
-            return Resultado(NOME, Desfecho.CONFIRMADO, {"tarefa": linha[0]}, evidencias=frozenset({"tarefa"}))
-        return Resultado(NOME, Desfecho.FALHOU, {}, "nao_gravada")
 
     def atualizar(self, ref: str, campo: str, valor: str, *, origem: str, turno: str, canal: str = "teste") -> Resultado:
         if campo not in ("projeto", "prazo", "prioridade") or not isinstance(valor, str) \
@@ -379,7 +406,7 @@ class Tarefas:
         v = self._validar((valor,) if campo == "projeto" else (), origem, turno, canal)
         if isinstance(v, Resultado):
             return v
-        agora = time.time()
+        agora, op = time.time(), secrets.token_hex(16)
         try:
             with self._transacao():
                 tid, motivo = self._resolver(ref, ABERTAS)
@@ -391,8 +418,9 @@ class Tarefas:
                 self._trocar_origem(tid, (campo,), self._origem(turno, canal, v), agora)
                 self.arm.db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('tarefa_alterada', 1, ?)",
                                     (agora,))
+                self._recibo(op, tid, agora)
         except _CommitIncerto:
-            return Resultado(NOME, Desfecho.PENDENTE, {}, "indeterminado")
+            return self._conferir(op, {"campo": campo})
         except sqlite3.Error as exc:
             return _falha(exc)
         return Resultado(NOME, Desfecho.CONFIRMADO, {"tarefa": tid, "campo": campo}, evidencias=frozenset({"tarefa"}))
@@ -418,21 +446,23 @@ class Tarefas:
         v = self._validar((), origem, turno, canal)
         if isinstance(v, Resultado):
             return v
-        agora = time.time()
+        agora, op = time.time(), secrets.token_hex(16)
+        origens_ok = ("aberta",) if novo == "em_andamento" else ABERTAS      # iniciar só a partir de "aberta"
         try:
             with self._transacao():
-                tid, motivo = self._resolver(ref, ABERTAS)
+                tid, motivo = self._resolver(ref, origens_ok)
                 if tid is None:
                     return Resultado(NOME, Desfecho.RECUSADO, {}, motivo)
-                n = self.arm.db.execute("UPDATE tarefas SET estado=?, atualizado=? WHERE id=? AND estado IN "
-                                        "('aberta', 'em_andamento')", (novo, agora, tid)).rowcount
+                n = self.arm.db.execute(f"UPDATE tarefas SET estado=?, atualizado=? WHERE id=? AND estado IN "
+                                        f"({','.join('?' * len(origens_ok))})", (novo, agora, tid, *origens_ok)).rowcount
                 if n != 1:
                     return Resultado(NOME, Desfecho.RECUSADO, {}, "estado_invalido")
                 self._trocar_origem(tid, ("estado",), self._origem(turno, canal, v), agora)
                 self.arm.db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES (?, 1, ?)",
                                     (f"tarefa_{novo}", agora))
+                self._recibo(op, tid, agora)
         except _CommitIncerto:
-            return Resultado(NOME, Desfecho.PENDENTE, {}, "indeterminado")
+            return self._conferir(op, {"estado": novo})
         except sqlite3.Error as exc:
             return _falha(exc)
         return Resultado(NOME, Desfecho.CONFIRMADO, {"tarefa": tid, "estado": novo}, evidencias=frozenset({"tarefa"}))
@@ -443,6 +473,7 @@ class Tarefas:
         bloquearia um FATO de mesmo texto; tarefas não voltam ao modelo (marcador fixo), então não há reingestão."""
         if not self.arm.aberto:
             return self.arm._indisponivel()
+        op = secrets.token_hex(16)
         try:
             with self._transacao():
                 tid, motivo = self._resolver(ref)
@@ -455,9 +486,10 @@ class Tarefas:
                 self.arm.db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('tarefa_apagada', 1, ?)",
                                     (time.time(),))
                 obrigacao = self.arm.db.execute("INSERT INTO limpezas(criado) VALUES (?)", (time.time(),)).lastrowid
+                self._recibo(op, tid, time.time())
                 self.arm._queda("tarefa_apagar:antes_commit")
         except _CommitIncerto:
-            return Resultado(NOME, Desfecho.PENDENTE, {}, "indeterminado")
+            return self._conferir(op, {})
         except sqlite3.Error as exc:
             return _falha(exc)
         self.arm._limpar_wal()
@@ -551,8 +583,16 @@ class _CommitIncerto(Exception):
 
 
 class _Transacao:
-    def __init__(self, db: sqlite3.Connection, queda=lambda _ponto: None) -> None:
-        self.db, self.queda = db, queda
+    def __init__(self, db: sqlite3.Connection, queda=lambda _ponto: None, fechar=lambda: None) -> None:
+        self.db, self.queda, self.fechar = db, queda, fechar
+
+    def _desfazer(self) -> None:
+        """ROLLBACK; se nem isso der, a conexão NÃO segue em uso com transação suja: o armazém fecha (Codex)."""
+        try:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+        except sqlite3.Error:
+            self.fechar()
 
     def __enter__(self):
         self.db.execute("BEGIN IMMEDIATE")
@@ -565,15 +605,10 @@ class _Transacao:
                 self.db.execute("COMMIT")
                 self.queda("tarefa:confirmacao")         # efetivado, mas a confirmação se perde
             except sqlite3.Error as e:
-                if self.db.in_transaction:
-                    try:
-                        self.db.execute("ROLLBACK")
-                    except sqlite3.Error:
-                        pass
+                self._desfazer()
                 raise _CommitIncerto() from e
             return False
-        if self.db.in_transaction:
-            self.db.execute("ROLLBACK")
+        self._desfazer()
         return False
 
 
@@ -584,7 +619,8 @@ _CAMPO_LEGIVEL = {"titulo": "o título", "projeto": "o projeto", "prazo": "o pra
                   "estado": "o estado"}
 MOTIVOS = {
     "sem_contexto": "o pedido chegou sem um turno válido", "lexico_indisponivel": "não consegui analisar o pedido",
-    "pergunta": "pareceu uma pergunta, não um pedido",
+    "pergunta": "pareceu uma pergunta (para eu fazer, mande o comando direto, por exemplo: cria tarefa X)",
+    "relato": "entendi como um relato, não um pedido (para eu marcar, diga: conclui a tarefa #N)",
     "preambulo": "o pedido veio no meio de outra frase (mande só o comando, por exemplo: cria tarefa X)", "mensagem_condicional": "o pedido era condicional ou citado",
     "pedido_misto": "a mensagem trazia outro pedido junto (mande um de cada vez)",
     "titulo_invalido": "não entendi o título (use aspas se ele tiver vírgulas ou palavras como 'projeto')",
