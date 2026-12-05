@@ -138,3 +138,31 @@ def test_cancelar_tarefa_e_confirmado_so_uma_vez(tmp_path):
     assert "Cancelei" in texto(textos(a, "cancela a tarefa #1"))
     segunda = texto(textos(a, "cancela a tarefa #1"))
     assert "Cancelei" not in segunda and "já foi concluída ou cancelada" in segunda
+
+
+# ───────────── pesquisa: injeção de falha no transporte SIMULADO (nunca rede real) ─────────────
+@pytest.mark.parametrize("falha", [httpx.ConnectError("sem rota"), OSError("rede caiu"), RuntimeError("provedor quebrou"),
+                                   ValueError("resposta inesperada"), httpx.ReadTimeout("lento")])
+def test_falha_do_transporte_da_pesquisa_nao_quebra_a_conversa_e_se_recupera(tmp_path, falha):
+    from test_piloto_pesquisa import Transporte, _texto, athena_piloto
+    t = Transporte(erro=falha)
+    a = athena_piloto(tmp_path, t, roteiros=[[Evento("texto", "Pesquisei e foi 3 a 0. Não consegui confirmar agora.")],
+                                             [Evento("texto", "Claro, pode contar comigo.")],
+                                             [Evento("texto", "O placar foi 2 a 1 [1].")]])
+    eventos = list(a.responder("qual foi o placar do último jogo do time a?"))
+    assert [e.dado["desfecho"] for e in eventos if e.tipo == "desfecho"] == ["falhou"]
+    assert "Pesquisei" not in _texto(eventos)                       # nada de alegar pesquisa que falhou
+    assert not any(e.tipo == "erro" and "Traceback" in str(e.dado) for e in eventos)
+    assert len(t.consultas) >= 1                                     # a falha veio do transporte, não de um atalho
+    assert _texto(a.responder("me ajuda a organizar a semana?")) == "Claro, pode contar comigo."   # conversa segue
+    t.erro = None                                                    # o "provedor" voltou
+    eventos = list(a.responder("tenta de novo aí"))
+    assert [e.dado["desfecho"] for e in eventos if e.tipo == "desfecho"] == ["confirmado"]
+
+
+def test_falha_da_pesquisa_que_carrega_segredo_na_mensagem_nao_o_mostra(tmp_path):
+    from test_piloto_pesquisa import Transporte, athena_piloto
+    t = Transporte(erro=OSError(f"falhou ao enviar {s.CHAVE_API}"))
+    a = athena_piloto(tmp_path, t, roteiros=[[Evento("texto", "Não consegui agora.")]])
+    tudo = repr(list(a.responder("qual foi o placar do último jogo do time a?")))
+    assert s.CHAVE_API not in tudo

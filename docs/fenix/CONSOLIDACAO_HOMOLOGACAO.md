@@ -58,6 +58,8 @@ O pacote `f6d7270` cobre a memória F03, a pesquisa e o servidor/HUD **como esta
 | F11: `persistencia._conectar` + scripts de backup/restauração (URI do SQLite escapada) | segredos (onde o banco é aberto e se é somente leitura) | **P2 delta** |
 | F11: `admin.py` (lê o banco em `mode=ro`, Ollama em loopback, `nvidia-smi`, backup sob trava) | segredos, rede local, ferramenta do sistema | **P2 delta** |
 | F11: `candidata.main` (config inválida falha fechada) | separação dado real × laboratório | **P2 delta** |
+| F12: `privacidade` (fragmentos de valores conhecidos na saída, `_apagar` em uma passagem) — F-ADR-017 | **fronteira de privacidade de SAÍDA** | **P2 delta** |
+| F12: `prealfa.py` (instantâneo do armazém, Ollama em loopback, perfis) | segredos/armazém, rede local | **P2 delta** |
 | `voz.py` (winsound, arquivo temporário) | ferramenta do sistema | **P3, só quando ligar a voz** |
 | `codigo.py` + `codigo_politica.py` + `code_servico.py` (F11) | sistema de arquivos e segredos | **P3, só quando integrar o Code** (com o transporte local, F-ADR-016) |
 | `audicao.py` (F11, sem microfone) | dispositivo de áudio, quando houver fonte real | **P3, só quando ligar a escuta** (com o motor de STT escolhido, F-ADR-015) |
@@ -67,7 +69,7 @@ O pacote `f6d7270` cobre a memória F03, a pesquisa e o servidor/HUD **como esta
 **Estratégia mais econômica que preserva a independência e a cobertura:**
 1. **P1** = o pacote `f6d7270` como está (pronto, hash conferido; 0,3–0,6 Bobcoin).
 2. Correções da P1 na branch mais recente.
-3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB até a F10, **~180 KB com a F11** (admin ~11 KB + diffs pequenos); estimativa 0,25–0,5 Bobcoin). Ele confere também as correções da P1.
+3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB até a F10, ~180 KB com a F11, **~220 KB montado na F12** (135 KB de produção + 83 KB de testes); estimativa 0,25–0,5 Bobcoin). **Montado em `checkpoints/auditoria-p2/`** (F12; ver o LEIA.md do pacote). Ele confere também as correções da P1.
 4. **P3** só quando cada integração for de fato acontecer (voz, Code, iniciativa), sem gasto agora.
 
 O Bob recebe material autocontido; as revisões do Codex não substituem a P2. Teto por chamada: `--max-cost 3`. Tudo depende da autorização financeira do Gegê.

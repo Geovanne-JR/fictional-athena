@@ -16,6 +16,8 @@ A auditoria consolidada do Bob cobre a árvore `f6d7270` (pacote em `checkpoints
 
 | F11 (`fenix/f11-maturidade`) | **`persistencia._conectar` e os scripts de backup/restauração: URI do SQLite escapada** (bug anterior: um `#` ou `%xx` no caminho criava o banco em outro lugar e perdia o `mode=ro`); `candidata.main` (config inválida → código 3, sem traceback); **novos** `admin.py` (diagnóstico sanitizado; lê o banco SÓ em `mode=ro`; consulta o Ollama só em 127.0.0.1, sem proxy; backup com a trava presa), `audicao.py` (contrato de STT + VAD por energia, **sem microfone**, prova de conceito com áudio sintético), `code_servico.py` (contrato JSON somente leitura para clientes, **sem transporte**) | **segredos/armazém** (URI, admin lê o banco), **rede local** (admin → Ollama em loopback), ferramenta do sistema (`nvidia-smi`) | **P2 delta** (persistência, scripts, admin, candidata); audição e `code_servico` no **P3** com a voz/o Code | experimental; nada ligado ao serviço |
 
+| F12 (`fenix/f12-prealfa`) | **`privacidade`: partes de valores protegidos conhecidos na fronteira de saída** (`_fragmentos_conhecidos`, `_na_saida`; `sanitizar_saida` passa a usá-los; `_apagar` em uma passagem); **novo** `prealfa.py` (lançador: verificação antes de iniciar, instantâneo do armazém sintético, perfis `--usar`/`--voltar`); `config/athena_cotidiana.modelo.toml` (só desenho, nada pendente ligado); `scripts/audiovisual/validar_manifesto.py` (somente leitura) | **segredos** (Privacy Core, saída) e **armazém** (instantâneo); Ollama em loopback | **P2** (privacidade, prealfa) | experimental; nada novo ligado |
+
 Estratégia de homologação, custos e riscos da migração v4: `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## Pontos de atenção para quem auditar

@@ -1,0 +1,52 @@
+# ═══════════════════════════════════════════════════════════
+#  Athena — MODELO da configuração de USO COTIDIANO (F12, só desenho)
+#  NÃO é para usar ainda. Mostra COMO a configuração diária vai ficar e QUAL portão libera cada linha.
+#  Hoje tudo que depende de auditoria está DESLIGADO e o perfil é o de EXEMPLO: carregar este arquivo dá
+#  a mesma Athena da fundação homologada. Ordem de liberação: docs/fenix/PREALFA.md §5.
+# ═══════════════════════════════════════════════════════════
+
+[modelo]
+nome = "gemma4:12b-it-qat"
+host = "http://127.0.0.1:11434"
+num_ctx = 16384
+keep_alive = "5m"
+pensar = false
+
+[amostragem]
+temperature = 0.85
+top_p = 0.95
+top_k = 64
+repeat_penalty = 1.05
+min_p = 0.05
+
+[memoria]
+orcamento_historico_tokens = 8000
+pasta_dados = "data/cotidiana"   # pasta PRÓPRIA (fora do git); nunca a do laboratório
+diario_v1 = false
+captura = false                  # LIBERA: P1 (pacote f6d7270) + "ok" do Gegê
+recuperacao = false              # LIBERA: P1 + "ok" do Gegê ("entrega = despacho" já ratificada)
+
+[persona]
+arquivo = "config/persona.md"    # a v04.2 continua de laboratório; trocar só por decisão do Gegê
+perfil_usuario = "config/perfil.exemplo.md"   # LIBERA config/perfil.md: P1 + P2 homologados + "ok" do Gegê
+nome_usuario = "Gegê"
+temas_vigiados = ["flamengo", "mengão", "nuvem", "aws", "azure", "rtx", "3060", "silício", "vram",
+                  "rock", "indie", "lo-fi", "ficção científica", "lindão", "bonito"]
+
+[ferramentas]
+ativas = true                    # ferramentas da fundação (status do PC etc.)
+# capacidades = ["buscar_web"]   # LIBERA: links conferidos pelo Gegê + P1
+# rede_real = true               # LIBERA: roteiro de pesquisa real aprovado (HOMOLOGACAO_PESQUISA_F02.md)
+
+[ariadne]
+ativa = false                    # LIBERA: P2 (esquema v4) + "ok" do Gegê
+
+[autoconhecimento]
+ativo = false                    # LIBERA: "ok" do Gegê sobre a revisão do Codex (sem gatilho de Bob)
+
+[competencias]
+ativas = false                   # avaliada sem ganho (AVALIACAO_FRAGMENTADA.md): fica desligada
+
+[servidor]
+porta = 8765
+sessao_minutos = 30

@@ -1,6 +1,6 @@
-# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026, rodada F11)
+# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026, rodada F12)
 
-Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
+**Entrada curta: `docs/fenix/COMECE_AQUI.md`.** Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## 1. Branches, commits e árvores de trabalho
 Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches `fenix/*`, sob a autorização vigente do Gegê; hashes remotos conferidos com `git ls-remote`. **Nunca** merge na `main`, force push ou reescrita de histórico publicado.
@@ -19,9 +19,10 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 | `fenix/f09-code-especialistas` | `70a4d0e` | `athena-f09` | Athena Code somente leitura (isolado), competências, backup/migração, cenários cotidianos, consolidação, esta transição | experimental, desligado |
 
 | `fenix/f10-candidata` | `fc6f266` | `athena-f10` | candidata integrada (portão + painel), avaliação da Fragmentada com o Gemma, política de autorização do Code, restauração sem ressuscitar esquecidos, contratos voz/visual, roteiro de avaliação | experimental, desligado; **toca o servidor** (`mensagem_do_evento`) |
-| `fenix/f11-maturidade` | ver `git log -1` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
+| `fenix/f11-maturidade` | `e49c0c5` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
+| `fenix/f12-prealfa` | ver `git log -1` | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
 
-Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade`. **A árvore mais recente é a `f11`; toda nova fatia parte dela.**
+Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa`. **A árvore mais recente é a `f12`; toda nova fatia parte dela.**
 
 ## 2. Arquitetura atual
 - **Núcleo** `athena/nucleo.py` (`Athena._turno`), na ordem:
@@ -46,6 +47,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - **Administração** `admin.py`: `python -m athena.admin [diagnostico|perfis|capacidades|memoria|backup|encerrar]` — sanitizado, só leitura, Ollama só em loopback.
 - **Serviço do Code** `code_servico.py`: contrato JSON somente leitura para um futuro cliente (VS Code), sobre a política F-ADR-012; sem transporte.
 - **Recuperação** `scripts/memoria/backup_armazem.py` e `restaurar_armazem.py` (reaplica tombstones de fontes mais novas com a mesma chave; F-ADR-013).
+- **Pré-alfa** `prealfa.py`: lançador sobre o portão/painel da candidata — verificação antes de iniciar (dependências, Ollama, modelo), modalidades (voz/escuta bloqueadas com motivo), instantâneo do armazém sintético, `--usar`/`--voltar` de perfil, mensagens de falha com o caminho de volta (`PREALFA.md`).
+- **Fragmentos de segredo** (F-ADR-017): `sanitizar_saida` mascara também PARTES (≥ 4 e ≥ 1/3, com dígito) de valores RESTRITO/SEGREDO conhecidos da sessão; `reconhecer` e `sanitizar` inalterados.
 - **Presença/HUD** `presenca.py` (com `fala*`), `web/hud.*`, `servidor.py` (sem mudança desde `f6d7270`).
 - **Voz** `voz.py` (não ligada), **reações** `reacoes.py` + manifesto, **iniciativa** `iniciativa.py` (sem fonte real).
 
@@ -98,7 +101,10 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | Falha de um componente não derruba os independentes; nada declarado sem evidência | núcleo, armazém, candidata | `test_resiliencia` |
 | Diagnóstico não vaza valores nem caminhos pessoais; não migra o banco; não contata fora do loopback | `admin` | `test_admin` |
 | Serviço do Code: toda saída passa pela barreira; editar/executar recusados | `code_servico` | `test_code_servico` |
-| Streaming por pedaço vazaria o que a retenção mascara (e o limite da retenção é conhecido) | `RetencaoDaRodada` | `test_streaming_fronteira` (com xfail estrito) |
+| Streaming por pedaço vazaria o que a retenção mascara | `RetencaoDaRodada` | `test_streaming_fronteira` |
+| Partes de valor protegido conhecido não saem na resposta nem no histórico; conversa e técnica intactas | `privacidade._fragmentos_conhecidos` (só saída) | `test_streaming_fronteira` (F-ADR-017) |
+| Falha do transporte da pesquisa não quebra a conversa nem alega sucesso; recupera | núcleo + `FontesDoTurno` | `test_resiliencia` |
+| Candidata só inicia com Ollama/modelo presentes; erro diz o caminho de volta sem conteúdo | `prealfa` | `test_prealfa` |
 
 ## 5. Funcionalidades
 - **Homologadas:** fundação F01.1/F01.2 (`73613e0`). Nada mais.
@@ -121,7 +127,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 6. Carga a frio: rodar `investigar_carga_fria.py --ler-antes --rodadas 2` depois de horas sem usar a Athena.
 7. Antes de qualquer dado real: backup do armazém (§9) e homologação da memória.
 8. Avaliação cega da Fragmentada (`%USERPROFILE%\.athena-avaliacao\fragmentada-20261205-091303\respostas_cegas.json`, sem abrir `chave.json`).
-9. Experimentar a candidata de laboratório seguindo `docs/fenix/ROTEIRO_AVALIACAO_COTIDIANA.md`.
+9. Avaliação pessoal integrada: **adiada pelo Gegê** até a conclusão audiovisual e a homologação (05/12). Até lá, só testes técnicos.
+10. Auditoria P2: pacote montado em `checkpoints/auditoria-p2/` (não executado).
 
 ## 7. Testes e comandos
 - **Suíte isolada** (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1 -Py <python>`. Aceite: N passed, 0 failed, `tentativas de rede externa: 0`. Vários alvos: `-Alvos @("tests/a.py","tests/b.py")`.
@@ -137,6 +144,7 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
   | `f09` | 1882 |
 | `f10` | 1948 |
 | `f11` | 2010 aprovados + 2 xfail estritos (limite da retenção), 0 rede externa (05/12) |
+| `f12` | ver STATUS (05/12) |
 
 - **Demonstrações:** `python experimentos/f05_voz/demo_voz.py` (bipes) · `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo estiver defasado).
 - **Desempenho:** `python scripts/desempenho/medir_desempenho.py [--gemma]` · `python scripts/desempenho/investigar_carga_fria.py`.
@@ -151,6 +159,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | Fragmentada (competências) | sem ganho; +26% de latência | `AVALIACAO_FRAGMENTADA.md` |
 | Honestidade do Gemma | alegava busca sem busca ("a busca não trouxe") → corrigido no verificador | `test_honestidade_gemma` |
 | Prompt | system 1,6–2,0 mil tokens (no cache); `[contexto]` 60–180 | F-ADR-014 |
+| Cenários cotidianos (F12) | 16/17 critérios; todos os determinísticos ok; percepção inventada pelo modelo | `AVALIACAO_COTIDIANA_F12.md` |
+| Fragmentos (F12) | ~0,3 s no limite de 200 mil caracteres | F-ADR-017 |
 
 ## 7c. Hipóteses rejeitadas (não repropor sem fato novo)
 - Agentes separados ou 2º modelo (não cabe na VRAM; multiplica a latência) — F-ADR-011.
@@ -159,6 +169,7 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - Texto provisório substituído depois (exibe texto não conferido) — F-ADR-014.
 - Tombstone ao apagar tarefa (bloquearia fato igual da F03) — F-ADR-010.
 - Extensão do VS Code com lógica própria (duplica a fronteira) — F-ADR-016.
+- Recompor só PARES de fragmentos (proposta do Codex): deixa passar metade isolada, ordem invertida e 3 pedaços — F-ADR-017.
 - "Cache frio após o boot" como causa dos 112 s (o PC não tinha reiniciado) — `DESEMPENHO.md`.
 
 ## 7d. Critérios OBJETIVOS de homologação (por capacidade)
@@ -202,7 +213,9 @@ Além disso:
 - Restauração: sem fonte mais nova sobrevivente, o esquecido posterior ao backup volta (o relatório avisa); cópias fora da Athena não são alcançadas.
 
 **Privacidade de saída (limite conhecido)**
-- Metades de um valor protegido separadas por PALAVRAS em frases diferentes vazam mesmo com a retenção (`test_streaming_fronteira`, xfail estrito). Correção proposta: fragmentos de valores CONHECIDOS da sessão no Privacy Core (com o Bob).
+- Corrigido na F12 (F-ADR-017). Limites declarados: partes < 4 ou < 1/3 do valor, sem dígito, separadas por espaço em pedaços curtos, por extenso, codificadas; valores que a sessão não conhece. Falso positivo assumido: token técnico que seja trecho longo de um valor conhecido.
+- O modelo pode inventar PERCEPÇÃO ("vi sua cara de estresse") — o verificador não tem a categoria (proposta: `percepcao` no `EXIGE`).
+- "salva no Google Drive" cai na captura de memória (resposta honesta, mas sobre outra coisa) — F03.1, mexer só depois do P1.
 
 **Audição**
 - O detector por energia é básico (ruído não estacionário, música) → um VAD neural vai ao benchmark.
@@ -230,6 +243,7 @@ Além disso:
 
 Outros agentes:
 - **Codex independente:** `codex exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -C <pasta> -o <parecer.md> - < <entrada.txt>`. O material vai embutido por stdin, porque o sandbox read-only não lê a worktree nesta máquina.
+  Nunca em segundo plano dentro de um comando que termina antes: o processo do Codex é encerrado junto.
 - **Antigravity/Gemini:** não configurado.
 - **Copilot:** sem CLI de delegação; só pelo editor.
 

@@ -1,11 +1,11 @@
-# Athena Fênix — STATUS público (05/12/2026, branch `fenix/f11-maturidade`; transição definitiva para o Codex)
+# Athena Fênix — STATUS público (05/12/2026, branch `fenix/f12-prealfa`; transição definitiva para o Codex)
 
 O STATUS completo, com informações de operação e segurança, fica no dossiê privado. Este é o resumo técnico.
 
 | Item | Estado |
 |---|---|
 | Base | `dc4c8cd` (main, inalterada) · fundação homologada `73613e0` (`fenix/f01-fundacao`) |
-| **Branches (enviadas em 04/12)** | `fenix/f02-lab` `4af16d5` · `fenix/f03-memoria` `942fe8d` · `fenix/integracao` `64ac0a2` (merge `3556056`) · **`fenix/f04-hud`** `f6d7270` (árvore da auditoria) + `6b5d055` (documentação) + `ac84faa` (acervo do HUD) · **`fenix/f05-voz`** `5bf8a30` (a partir de `ac84faa`) · **`fenix/f07-ariadne`** `ad0107c` · **`fenix/f09-code-especialistas`** `70a4d0e` · **`fenix/f10-candidata`** `fc6f266` · **`fenix/f11-maturidade`** (a partir de `fc6f266`). Diferenciais posteriores à árvore auditada: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`. Passagem: `docs/fenix/TRANSICAO_CODEX.md` |
+| **Branches (enviadas em 04/12)** | `fenix/f02-lab` `4af16d5` · `fenix/f03-memoria` `942fe8d` · `fenix/integracao` `64ac0a2` (merge `3556056`) · **`fenix/f04-hud`** `f6d7270` (árvore da auditoria) + `6b5d055` (documentação) + `ac84faa` (acervo do HUD) · **`fenix/f05-voz`** `5bf8a30` (a partir de `ac84faa`) · **`fenix/f07-ariadne`** `ad0107c` · **`fenix/f09-code-especialistas`** `70a4d0e` · **`fenix/f10-candidata`** `fc6f266` · `fenix/f11-maturidade` `e49c0c5` · **`fenix/f12-prealfa`** (a partir de `e49c0c5`). **Entrada única: `docs/fenix/COMECE_AQUI.md`.** Diferenciais posteriores à árvore auditada: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`. Passagem: `docs/fenix/TRANSICAO_CODEX.md` |
 | **F01.1 / F01.2** | **Homologadas** (Bob 28/11: CONSOLIDAR). F01.2 r5 revisada pelo Codex, entra na auditoria da F03. |
 | **F02 v04.2** (personalidade) | Experimental (laboratório). |
 | **F02 pesquisa** | Bob 03/12: CORRIGIR (0,302548 Bobcoin) → condições resolvidas, menores corrigidos; teste real 04/12 dentro do roteiro; encerramento: domínio de exemplo não é fonte, data futura de evento vai ao roteador. **Experimental; homologação pendente da conferência dos links pelo Gegê** (`HOMOLOGACAO_PESQUISA_F02.md`). Versionada desligada. |
@@ -29,6 +29,12 @@ O STATUS completo, com informações de operação e segurança, fica no dossiê
 | **F11 Resiliência** | `tests/test_resiliencia.py`: Ollama fora (tarefas, memória e autoconhecimento continuam; volta sozinho), `dormir` honesto, armazém incompatível falha fechado sem tocar no banco, config inválida da candidata → código 3, leitura interrompida sem transação aberta, cancelamento confirmado uma vez. |
 | **F11 VS Code** (F-ADR-016) | Comparação (extensão própria, serviço local compartilhado, protocolos padrão, cliente existente) → **serviço local + extensão fina**. Prova de conceito `athena/code_servico.py`: contrato JSON somente leitura sobre a política F-ADR-012, **sem transporte** (nenhuma porta). |
 | **F11 Administração** | `python -m athena.admin [diagnostico\|perfis\|capacidades\|memoria\|backup\|encerrar]`: saída sanitizada, banco SÓ em `mode=ro` e só contagens, Ollama só em 127.0.0.1 sem proxy, backup fora do repositório com a trava presa. **Bug anterior corrigido:** a URI do SQLite não era escapada (um `#` no caminho criava o banco em outro lugar e perdia o `mode=ro`) — `persistencia` e scripts de backup/restauração; entra no P2. |
+| **F12 Fragmentos de segredo** (F-ADR-017, Claude × Codex + revisão com 6 achados aceitos) | A saída agora mascara PARTES (≥ 4 e ≥ 1/3, com dígito) de CPF/documento/senha conhecidos da sessão, em qualquer ordem; conversa e conteúdo técnico intactos; `reconhecer`/`sanitizar` inalterados. **As 2 falhas esperadas da F11 viraram regressões aprovadas.** Limites declarados. |
+| **F12 Resiliência da pesquisa** | Falha injetada no transporte simulado (conexão, OSError, erro genérico, resposta inesperada, timeout): desfecho `falhou`, sem alegar busca, conversa segue, recupera quando o transporte volta; segredo na mensagem de erro não aparece. |
+| **F12 Pré-alfa** | `python -m athena.prealfa` (`PREALFA.md`): verificação antes de iniciar, modalidades (voz/escuta BLOQUEADAS com motivo), instantâneo do armazém sintético, `--usar`/`--voltar`, falhas com caminho de volta. Modelo da config cotidiana com tudo pendente desligado. |
+| **F12 Audiovisual (preparação)** | `INTEGRACAO_AUDIOVISUAL.md` + `scripts/audiovisual/validar_manifesto.py`: arte, motor de voz, STT, sincronia, interrupção, modos silencioso/discreto, instalação reversível. Nenhuma escolha artística ou vocal. Avaliação pessoal **adiada pelo Gegê** até a conclusão audiovisual. |
+| **F12 Cenários com o Gemma** | 16/17 critérios objetivos; todos os determinísticos ok; achado: o modelo inventa percepção ("vi sua cara") → proposta de categoria `percepcao` no verificador (`AVALIACAO_COTIDIANA_F12.md`). |
+| **F12 Auditorias** | P1 preservado; **P2 montado** (`checkpoints/auditoria-p2/`, não executado); P3 reservado (voz, escuta, Code). |
 | Dados reais | **Nenhum.** |
 
 ## Próximos passos

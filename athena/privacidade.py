@@ -35,6 +35,7 @@ MAX_TEXTO = 200_000   # reconhecimento acima disso falha (e quem chamou fecha)
 MAX_CONSULTA = 500    # consulta de busca maior que isso não é busca: recusa
 MIN_SEGREDO_CONHECIDO = 8
 MIN_DOCUMENTO_CONHECIDO = 5
+MIN_FRAGMENTO = 4      # F-ADR-017: menor parte reconhecível de um valor protegido conhecido
 VIGENCIA_TURNO_S = 900  # rede de segurança: o núcleo encerra o turno ao terminar a resposta
 
 
@@ -347,6 +348,44 @@ def _conhecidos(texto: str, dob: str, registro: RegistroPrivacidade) -> Iterable
             while pos != -1:
                 yield Achado(v.classe, v.rotulo, pos, pos + len(v.chave), v.chave)
                 pos = texto.find(v.chave, pos + 1)
+
+
+# F-ADR-017 — PARTES de valores protegidos conhecidos, só nas fronteiras de SAÍDA (nunca em `reconhecer`, que decide
+# captura, consulta e URL). Token = sequência ASCII alfanumérica com separadores internos únicos "._/-" (espaço separa
+# tokens). Equivalência = a do documento: sem separadores e sem diferença de maiúsculas. Um token é fragmento do valor K
+# (RESTRITO ou SEGREDO, conhecido da sessão) se a sua forma compacta F é SUBSTRING de K, tem ao menos um DÍGITO e
+# len(F) >= max(MIN_FRAGMENTO, ceil(len(K)/3)). Não é proteção universal: os limites estão na F-ADR-017.
+_TOKEN_FRAGMENTO = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]+(?:[._/-][A-Za-z0-9]+)*(?![A-Za-z0-9])")
+
+
+def _fragmentos_conhecidos(texto: str, registro: RegistroPrivacidade | None) -> Iterable[Achado]:
+    if registro is None:
+        return
+    # (mínimo, chave compacta, valor), do MAIS GRAVE para o menos: um trecho comum a dois valores leva o marcador
+    # do mais grave, independentemente da ordem do registro (revisão Codex).
+    alvos = sorted(((max(MIN_FRAGMENTO, -(-len(k) // 3)), k, v) for v in registro.valores
+                    if v.tipo in ("documento", "literal") and v.classe != Classe.PESSOAL
+                    for k in [_alfanumerico(v.chave)] if len(k) >= MIN_FRAGMENTO),
+                   key=lambda a: (-_GRAVIDADE[a[2].classe], a[1]))
+    if not alvos:
+        return
+    menor = min(a[0] for a in alvos)
+    visto: dict[str, ValorConhecido | None] = {}             # mesmo token repetido: decide uma vez só
+    for m in _TOKEN_FRAGMENTO.finditer(texto):
+        f = _alfanumerico(m.group())
+        if len(f) < menor or not any(c.isdigit() for c in f):
+            continue
+        if f not in visto:
+            visto[f] = next((v for minimo, k, v in alvos if len(f) >= minimo and f in k), None)
+        if (v := visto[f]) is not None:
+            yield Achado(v.classe, v.rotulo, m.start(), m.end(), v.chave)
+
+
+def _na_saida(texto: str, registro: RegistroPrivacidade | None) -> tuple[Achado, ...]:
+    """O que se MASCARA numa fronteira de saída: RESTRITO/SEGREDO reconhecidos + partes de valores protegidos
+    conhecidos. PESSOAL fica fora ANTES da fusão: um fragmento colado num e-mail não promove o e-mail inteiro."""
+    achados = [a for a in reconhecer(texto, registro) if a.classe != Classe.PESSOAL]   # ErroPrivacidade sobe
+    return _fundir([*achados, *_fragmentos_conhecidos(texto, registro)])
 
 
 def _fundir(achados: list[Achado]) -> tuple[Achado, ...]:
@@ -702,9 +741,16 @@ def _contexto_utilizavel(ctx: object) -> Decisao | None:
 
 
 def _apagar(texto: str, achados: Iterable[Achado], marcar: bool = False) -> str:
-    for a in sorted(achados, key=lambda a: a.inicio, reverse=True):
-        texto = texto[:a.inicio] + (a.marcador if marcar else " ") + texto[a.fim:]
-    return texto
+    """Uma passagem só (join): milhares de achados não reconstroem a string a cada troca (revisão Codex F12).
+    Os achados chegam fundidos (sem sobreposição); se algum se sobrepuser, o trecho já apagado não reaparece."""
+    partes, pos = [], 0
+    for a in sorted(achados, key=lambda a: (a.inicio, -a.fim)):
+        if a.fim <= pos:
+            continue
+        partes += [texto[pos:a.inicio] if a.inicio > pos else "", a.marcador if marcar else " "]
+        pos = a.fim
+    partes.append(texto[pos:])
+    return "".join(partes)
 
 
 def decidir_consulta(consulta: object, ctx: object) -> Decisao:
@@ -770,7 +816,7 @@ def sanitizar(texto: object, fonte: RegistroPrivacidade | ContextoTurno | None =
     ctx = fonte if isinstance(fonte, ContextoTurno) else None
     registro = ctx.registro if ctx else fonte if isinstance(fonte, RegistroPrivacidade) else None
     try:
-        achados = reconhecer(texto, registro)
+        achados = reconhecer(texto, registro)       # semântica mantida (recebe também consultas autorizadas e erros)
     except Exception:  # noqa: BLE001
         return "[conteúdo omitido: proteção indisponível]"
     tirar = [a for a in achados if not (ctx and ctx.permite("consulta", a))]
@@ -781,8 +827,7 @@ def sanitizar_saida(texto: str, registro: RegistroPrivacidade | None) -> str:
     """Texto da resposta antes de ir para a interface: mascara RESTRITO e SEGREDO reconhecidos.
     Dado PESSOAL não (ela chama o Gegê pelo nome); proteção de contato na saída é F01.2.
     Falha LEVANTA ErroPrivacidade: quem entrega decide a mensagem segura (nunca o texto cru)."""
-    achados = reconhecer(texto, registro)  # ErroPrivacidade sobe
-    return _apagar(texto, [a for a in achados if a.classe != Classe.PESSOAL], marcar=True)
+    return _apagar(texto, _na_saida(texto, registro), marcar=True)   # inclui PARTES de valores conhecidos (F-ADR-017)
 
 
 def sanitizar_argumentos(argumentos: object, fonte: RegistroPrivacidade | ContextoTurno | None) -> dict:
