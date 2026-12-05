@@ -63,6 +63,19 @@ ROTAS_HUD = frozenset({"/hud"})  # só aqui a CSP aceita imagens blob: (acervo e
 log = logging.getLogger("athena.servidor")
 
 
+def mensagem_do_evento(ev) -> dict:
+    """Evento do núcleo → mensagem do canal. F10 (contrato da voz): o RÓTULO `canal` (resposta/rodape/memoria/
+    resposta_memoria) segue junto — sem ele a voz, que só fala canal "resposta", ficaria sempre calada. Só o rótulo:
+    nenhum valor novo sai por aqui."""
+    msg = {"tipo": ev.tipo, "dado": ev.dado}
+    if getattr(ev, "canal", "") in CANAIS_DO_TEXTO:        # lista FECHADA (revisão Codex); outro valor não sai
+        msg["canal"] = ev.canal
+    return msg
+
+
+CANAIS_DO_TEXTO = frozenset({"resposta", "rodape", "memoria", "resposta_memoria"})
+
+
 def valor_do_cookie(token: str) -> str:
     """Derivado do token: trocar o token no .env invalida os cookies antigos."""
     return hmac.new(token.encode(), b"athena-sessao-web-v1", hashlib.sha256).hexdigest()
@@ -183,7 +196,7 @@ class Servico:
             despedida = False
             for ev in self.athena.responder(texto):
                 despedida = despedida or ev.tipo == "despedida"
-                entregar({"tipo": ev.tipo, "dado": ev.dado})
+                entregar(mensagem_do_evento(ev))
             if despedida:
                 # Como no terminal: despediu, libera a VRAM e a próxima conversa é nova.
                 self.athena.memoria.limpar()

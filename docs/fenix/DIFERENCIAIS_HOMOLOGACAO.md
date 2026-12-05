@@ -12,6 +12,8 @@ A auditoria consolidada do Bob cobre a árvore `f6d7270` (pacote em `checkpoints
 
 | F09 (`fenix/f09-code-especialistas`) | **novos** `codigo.py` (Athena Code somente leitura, ISOLADO: sem `@ferramenta`, sem núcleo), `competencias.py`; `roteador.competencia_candidata` + listas do léxico; `nucleo` (diretiva de competência no `[contexto]` + evento `competencia`); `config` (`[competencias] ativas`); verificador (categoria `codigo`); `scripts/memoria/backup_armazem.py` | `codigo.py` lê o sistema de arquivos (segredos/ferramentas do sistema) | **Bob antes de integrar o Code**; competências: revisão comum | experimental, **desligado/isolado** |
 
+| F10 (`fenix/f10-candidata`) | **`servidor.mensagem_do_evento`** (repassa o rótulo `canal`); **novos** `candidata.py` + `config/athena_candidata.toml` (portão de laboratório), `codigo_politica.py` (isolado), `scripts/memoria/restaurar_armazem.py`; autoconhecimento (entrada de competências); léxico (formas indiretas de `tentativa`) | **servidor** e **segredos** (restauração lê chave/tombstones) | **P2 delta** (servidor, restauração, portão); o Code fica no P3 | experimental; candidata só com dados sintéticos |
+
 Estratégia de homologação, custos e riscos da migração v4: `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## Pontos de atenção para quem auditar

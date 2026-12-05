@@ -43,6 +43,31 @@ As áreas sem gatilho (autoconhecimento, reações, competências, iniciativa se
 
 Critério de encerramento de cada rodada (igual ao do TRANSICAO §12): veredito CONSOLIDAR, ou cada achado bloqueador/importante reproduzido por teste e corrigido (os rejeitados com motivo), mais a suíte isolada verde e o registro em `docs/decisoes/`.
 
+## 3b. Revisão da estratégia (F10, 05/12): o que os pacotes existentes NÃO cobrem
+O pacote `f6d7270` cobre a memória F03, a pesquisa e o servidor/HUD **como estavam naquela árvore**. Desde então, 24 arquivos de produção mudaram (3.997 linhas acrescentadas). Os que disparam a regra do AGENTS somam ~165 KB, e não ~93 KB como estimado antes, porque esta rodada acrescentou o servidor, a restauração, a política do Code e o portão da candidata.
+
+| Componente posterior | Fronteira tocada | Pacote |
+|---|---|---|
+| `persistencia.py` (esquema v4, migração, `recibos`, `verificar`) | segredos (chave HMAC, tombstones) | **P2 delta** |
+| `ariadne.py` + `nucleo._tarefa` + `config` | dados pessoais no armazém | **P2 delta** |
+| `nucleo`: marcação de `canal` (o que pode ir para a voz) | **fronteira de privacidade de SAÍDA** | **P2 delta** |
+| `servidor.mensagem_do_evento` (repassa `canal`) | servidor | **P2 delta** |
+| `resultado` + léxico: categorias `tarefa`, `codigo` e as formas indiretas de `tentativa` | honestidade/verificador | **P2 delta** |
+| `scripts/memoria/backup_armazem.py`, `restaurar_armazem.py` | segredos (chave, tombstones, reaplicação) | **P2 delta** |
+| `candidata.py` (portão de dados sintéticos) | separação dado real × laboratório | **P2 delta** |
+| `voz.py` (winsound, arquivo temporário) | ferramenta do sistema | **P3, só quando ligar a voz** |
+| `codigo.py` + `codigo_politica.py` | sistema de arquivos e segredos | **P3, só quando integrar o Code** |
+| `iniciativa.py` | — (sem fonte real) | P3 quando existir a 1ª fonte |
+| autoconhecimento, reações, competências, campos `fala*` da presença, HUD (acervo local) | nenhuma do AGENTS | Codex já revisou; sem Bob |
+
+**Estratégia mais econômica que preserva a independência e a cobertura:**
+1. **P1** = o pacote `f6d7270` como está (pronto, hash conferido; 0,3–0,6 Bobcoin).
+2. Correções da P1 na branch mais recente.
+3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB; estimativa 0,25–0,45 Bobcoin). Ele confere também as correções da P1.
+4. **P3** só quando cada integração for de fato acontecer (voz, Code, iniciativa), sem gasto agora.
+
+O Bob recebe material autocontido; as revisões do Codex não substituem a P2. Teto por chamada: `--max-cost 3`. Tudo depende da autorização financeira do Gegê.
+
 ## 4. Migração do SQLite para a versão 4: riscos e procedimentos
 **O que a migração faz:** ao abrir um banco v3, cria `tarefas`, `tarefa_campos` e `recibos` e grava a versão 4. Tudo isso acontece na MESMA transação `BEGIN IMMEDIATE` da abertura. Testes:
 - `test_migracao_backup.py`: uma queda no meio deixa o banco em v3 intacto, e a reabertura migra; o tombstone continua valendo.

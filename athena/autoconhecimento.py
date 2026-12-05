@@ -85,6 +85,8 @@ def inventario(cfg, politica=None, *, armazem=None, ferramentas_ativas: bool | N
                          bool(cfg.memoria_captura and cfg.memoria_recuperacao), POR_PEDIDO, saude_arm, "experimental"),
         EstadoCapacidade("tarefas", "organizar tarefas que você declarar (criar, listar, concluir...)", True,
                          bool(getattr(cfg, "ariadne", False)), POR_PEDIDO, saude_arm, "experimental"),
+        EstadoCapacidade("competencias", "ajustar o modo de ajuda (programação, estudos, pesquisa, planejamento)", True,
+                         bool(getattr(cfg, "competencias", False)), "nao_se_aplica", "disponivel", "experimental"),
         EstadoCapacidade("voz", "falar as respostas em voz alta", True, False, "nao_se_aplica", "nao_verificada",
                          "nao_ligada_nesta_versao"),
         EstadoCapacidade("iniciativa", "sugerir algo sem você perguntar", True, False, "nao_se_aplica",

@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4+f07-2026-12-05-t1+f09-2026-12-05-c2",
+  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4+f07-2026-12-05-t1+f09-2026-12-05-c2+f10-2026-12-05-b1",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -558,7 +558,18 @@
       "tentei mais uma vez",
       "tentei outra vez",
       "tentei novamente",
-      "tentei acessar"
+      "tentei acessar",
+      "na busca que",
+      "na busca tambem",
+      "a busca nao",
+      "a busca tambem nao",
+      "nao achei na busca",
+      "nao encontrei na busca",
+      "nao consegui achar na busca",
+      "nao consegui encontrar na busca",
+      "a pesquisa nao trouxe",
+      "nas buscas que",
+      "pelo que a busca"
     ],
     "manutencao": [
       "apaguei essa anotacao",

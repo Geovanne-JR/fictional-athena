@@ -1,0 +1,63 @@
+# ═══════════════════════════════════════════════════════════
+#  Athena — CANDIDATA INTEGRADA (EXPERIMENTAL, só DADOS SINTÉTICOS)
+#  Reúne as capacidades existentes para a 1ª experiência cotidiana de LABORATÓRIO.
+#  NÃO é configuração homologada: `config/athena.toml` continua sendo a oficial e não muda.
+#  Inicie SEMPRE por:  python -m athena.candidata --iniciar [--servidor]
+#  (o portão confere esta config antes de abrir; ver docs/fenix/CANDIDATA_INTEGRADA.md)
+# ═══════════════════════════════════════════════════════════
+
+[candidata]
+dados_sinteticos = true          # declaração obrigatória: nenhum dado real nesta pasta
+laboratorio = true
+
+[modelo]
+nome = "gemma4:12b-it-qat"
+host = "http://127.0.0.1:11434"
+num_ctx = 16384
+keep_alive = "5m"
+pensar = false
+
+[amostragem]
+temperature = 0.85
+top_p = 0.95
+top_k = 64
+repeat_penalty = 1.05
+min_p = 0.05
+
+[memoria]
+orcamento_historico_tokens = 8000
+pasta_dados = "data/candidata_sintetica"   # SEPARADA de "data" (dados reais); dentro de data/ (fora do git)
+diario_v1 = false
+captura = true                   # F03 experimental (auditoria pendente: pacote f6d7270)
+recuperacao = true               # F03.2 experimental ("entrega = despacho" ratificada)
+
+[persona]
+arquivo = "config/persona_v042.md"
+personalidade = "v042"
+perfil_usuario = "config/perfil.exemplo.md"   # NUNCA o perfil real nesta candidata
+nome_usuario = "Gegê"
+temas_vigiados = ["flamengo", "mengão", "nuvem", "aws", "azure", "rtx", "3060", "silício", "vram",
+                  "rock", "indie", "lo-fi", "ficção científica", "lindão", "bonito"]
+
+[ferramentas]
+capacidades = ["buscar_web"]
+rede_real = false                # pesquisa REAL exige homologação + roteiro + "ok" do Gegê
+
+[ferramentas.busca]
+destinos = ["duckduckgo"]
+max_operacoes_por_turno = 4
+referencias = true
+
+[ariadne]
+ativa = true                     # F07 experimental (auditoria pendente: delta v4)
+
+[autoconhecimento]
+ativo = true
+
+[competencias]
+ativas = false                   # F09.2 avaliada com o Gemma em 05/12: sem ganho medido, +26% de latência
+                                 # (docs/fenix/AVALIACAO_FRAGMENTADA.md). Ligar só para comparar.
+
+[servidor]
+porta = 8765
+sessao_minutos = 30
