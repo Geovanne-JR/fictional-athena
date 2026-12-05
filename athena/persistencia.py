@@ -224,7 +224,10 @@ class Armazem:
     # ── abertura ──
     def _conectar(self, somente_leitura: bool = False) -> sqlite3.Connection:
         modo = "ro" if somente_leitura else "rwc"
-        db = sqlite3.connect(f"file:{self.pasta / 'memoria.db'}?mode={modo}", uri=True, isolation_level=None,
+        # URI ESCAPADA (F11): com f"file:{caminho}" um "#" ou "?" no caminho cortava a URI — o banco ia para outro
+        # lugar e o `mode=ro` da conferência se perdia.
+        db = sqlite3.connect((self.pasta / "memoria.db").resolve().as_uri() + f"?mode={modo}", uri=True,
+                             isolation_level=None,
                              timeout=ESPERA_TRAVA_MS / 1000, check_same_thread=False)
         try:
             db.execute(f"PRAGMA busy_timeout={ESPERA_TRAVA_MS}")

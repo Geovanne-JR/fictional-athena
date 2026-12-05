@@ -1,4 +1,4 @@
-# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026, rodada F10)
+# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026, rodada F11)
 
 Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
@@ -18,9 +18,10 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 | `fenix/f07-ariadne` | `ad0107c` | `athena-f07-ariadne` | Ariadne (tarefas), autoconhecimento, iniciativa por tarefas, **esquema v4** | experimental, desligado |
 | `fenix/f09-code-especialistas` | `70a4d0e` | `athena-f09` | Athena Code somente leitura (isolado), competências, backup/migração, cenários cotidianos, consolidação, esta transição | experimental, desligado |
 
-| `fenix/f10-candidata` | ver `git log -1` | `athena-f10` | candidata integrada (portão + painel), avaliação da Fragmentada com o Gemma, política de autorização do Code, restauração sem ressuscitar esquecidos, contratos voz/visual, roteiro de avaliação | experimental, desligado; **toca o servidor** (`mensagem_do_evento`) |
+| `fenix/f10-candidata` | `fc6f266` | `athena-f10` | candidata integrada (portão + painel), avaliação da Fragmentada com o Gemma, política de autorização do Code, restauração sem ressuscitar esquecidos, contratos voz/visual, roteiro de avaliação | experimental, desligado; **toca o servidor** (`mensagem_do_evento`) |
+| `fenix/f11-maturidade` | ver `git log -1` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
 
-Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata`. **A árvore mais recente é a `f10`; toda nova fatia parte dela.**
+Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade`. **A árvore mais recente é a `f11`; toda nova fatia parte dela.**
 
 ## 2. Arquitetura atual
 - **Núcleo** `athena/nucleo.py` (`Athena._turno`), na ordem:
@@ -41,6 +42,9 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - **Persistência** `persistencia.py` (SQLite único, esquema **v4**): fatos, origens, tombstones, limpeza física, **tarefas, tarefa_campos, recibos**.
 - **Ariadne** `ariadne.py`, **autoconhecimento** `autoconhecimento.py`, **competências** `competencias.py`, **Athena Code** `codigo.py` + **política** `codigo_politica.py` (isolados).
 - **Candidata integrada** `candidata.py` + `config/athena_candidata.toml`: portão que falha fechado (dados sintéticos, pasta e perfil separados, sem rede real) e painel único (disponível/desligada/bloqueada/não verificada + gate). Início: `python -m athena.candidata --iniciar [--servidor]`.
+- **Audição (STT)** `audicao.py`: `Reconhecedor` (agnóstico), `DetectorDeFala` (energia + piso adaptativo), `Escuta` (UMA fala por autorização com prazo; barge-in interrompe a voz; áudio bruto descartado). Sem microfone.
+- **Administração** `admin.py`: `python -m athena.admin [diagnostico|perfis|capacidades|memoria|backup|encerrar]` — sanitizado, só leitura, Ollama só em loopback.
+- **Serviço do Code** `code_servico.py`: contrato JSON somente leitura para um futuro cliente (VS Code), sobre a política F-ADR-012; sem transporte.
 - **Recuperação** `scripts/memoria/backup_armazem.py` e `restaurar_armazem.py` (reaplica tombstones de fontes mais novas com a mesma chave; F-ADR-013).
 - **Presença/HUD** `presenca.py` (com `fala*`), `web/hud.*`, `servidor.py` (sem mudança desde `f6d7270`).
 - **Voz** `voz.py` (não ligada), **reações** `reacoes.py` + manifesto, **iniciativa** `iniciativa.py` (sem fonte real).
@@ -58,6 +62,9 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | F-ADR-010 Ariadne + autoconhecimento | proposta (Claude × Codex + 2 revisões) |
 | F-ADR-011 especialistas + Athena Code | proposta (Claude × Codex + revisão); **avaliação com o Gemma: não adotar agora** (`AVALIACAO_FRAGMENTADA.md`) |
 | F-ADR-012 autorização do Athena Code | proposta (Claude × Codex; divergência: `sugerir` com concessão própria) |
+| F-ADR-014 streaming seguro | **retenção mantida** (Claude e Codex convergem); limite real da retenção registrado |
+| F-ADR-015 audição (STT) | proposta + contrato; benchmark pendente (CPU primeiro: whisper.cpp/faster-whisper small) |
+| F-ADR-016 VS Code | proposta: serviço local + extensão fina; só contrato |
 | F-ADR-013 backup e esquecimento | proposta (alternativas 2+5 adotadas; 3 e 4 registradas para depois) |
 
 **Divergências Claude × Codex (registradas em cada F-ADR):**
@@ -87,6 +94,11 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | Restauração não ressuscita esquecido quando há fonte nova com a mesma chave; diz quando não há | `restaurar_armazem.py` | `test_restauracao` |
 | Voz recebe `canal` pelo caminho real do servidor | `servidor.mensagem_do_evento` | `test_contratos_voz_visual` |
 | Alegação indireta de busca sem busca é retida (frases reais do Gemma) | léxico `tentativa` | `test_honestidade_gemma` |
+| Escuta só de UMA fala com autorização vigente; barge-in; áudio descartado; sem microfone | `audicao` | `test_audicao` |
+| Falha de um componente não derruba os independentes; nada declarado sem evidência | núcleo, armazém, candidata | `test_resiliencia` |
+| Diagnóstico não vaza valores nem caminhos pessoais; não migra o banco; não contata fora do loopback | `admin` | `test_admin` |
+| Serviço do Code: toda saída passa pela barreira; editar/executar recusados | `code_servico` | `test_code_servico` |
+| Streaming por pedaço vazaria o que a retenção mascara (e o limite da retenção é conhecido) | `RetencaoDaRodada` | `test_streaming_fronteira` (com xfail estrito) |
 
 ## 5. Funcionalidades
 - **Homologadas:** fundação F01.1/F01.2 (`73613e0`). Nada mais.
@@ -123,12 +135,50 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
   | `f05-voz` | 1664 |
   | `f07-ariadne` | 1785 |
   | `f09` | 1882 |
-| `f10` | **1948** (05/12) |
+| `f10` | 1948 |
+| `f11` | 2010 aprovados + 2 xfail estritos (limite da retenção), 0 rede externa (05/12) |
 
 - **Demonstrações:** `python experimentos/f05_voz/demo_voz.py` (bipes) · `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo estiver defasado).
 - **Desempenho:** `python scripts/desempenho/medir_desempenho.py [--gemma]` · `python scripts/desempenho/investigar_carga_fria.py`.
 - **Backup:** `python scripts/memoria/backup_armazem.py <pasta>\memoria <destino>` · conferir com `--conferir <backup>`.
 - **Mutação rápida** (prova que um teste enxerga a regra): remover a condição, rodar o arquivo de teste, ver falhar, restaurar.
+
+## 7b. Resultados experimentais (com o Gemma real e medições)
+| Experimento | Resultado | Onde |
+|---|---|---|
+| Carga a frio | 1ª carga do dia 112 s × 9 s com cache; o PC estava ligado havia 4,5 dias; arquivo no NVMe | `DESEMPENHO.md` |
+| Turno quente | ~2,3–5 s; 35 tok/s; fronteira de exibição 21 ms | `DESEMPENHO.md`, F-ADR-014 |
+| Fragmentada (competências) | sem ganho; +26% de latência | `AVALIACAO_FRAGMENTADA.md` |
+| Honestidade do Gemma | alegava busca sem busca ("a busca não trouxe") → corrigido no verificador | `test_honestidade_gemma` |
+| Prompt | system 1,6–2,0 mil tokens (no cache); `[contexto]` 60–180 | F-ADR-014 |
+
+## 7c. Hipóteses rejeitadas (não repropor sem fato novo)
+- Agentes separados ou 2º modelo (não cabe na VRAM; multiplica a latência) — F-ADR-011.
+- Competências ligadas por padrão (sem ganho medido) — `AVALIACAO_FRAGMENTADA.md`.
+- Streaming de texto livre, por frase ou janela (vaza o que a retenção pega) — F-ADR-014.
+- Texto provisório substituído depois (exibe texto não conferido) — F-ADR-014.
+- Tombstone ao apagar tarefa (bloquearia fato igual da F03) — F-ADR-010.
+- Extensão do VS Code com lógica própria (duplica a fronteira) — F-ADR-016.
+- "Cache frio após o boot" como causa dos 112 s (o PC não tinha reiniciado) — `DESEMPENHO.md`.
+
+## 7d. Critérios OBJETIVOS de homologação (por capacidade)
+Toda capacidade só é homologada com:
+- a suíte isolada verde (0 falhas, 0 rede externa);
+- a revisão independente feita;
+- os testes dos invariantes dela presentes;
+- o "ok" explícito do Gegê registrado em `docs/decisoes/`.
+
+Além disso:
+| Capacidade | Exige também |
+|---|---|
+| Memória F03 | Bob P1 encerrado (CONSOLIDAR ou achados corrigidos); backup testado (`backup_armazem --conferir`) antes do 1º dado real |
+| Armazém v4 + Ariadne | Bob P2 encerrado; migração e restauração testadas numa CÓPIA do banco real |
+| Pesquisa | Bob P1; links do teste real conferidos; roteiro de uso aprovado |
+| Servidor/HUD | Bob P1 + P2 (`mensagem_do_evento`); só 127.0.0.1 |
+| Voz | benchmark com avaliação cega do dono; parada < 100 ms; nada pessoal falado (testes); Bob P3 da voz |
+| Audição | benchmark (WER, latência na CPU com o Gemma carregado); ativação só explícita; Bob P3 |
+| Athena Code | política aprovada; rota autenticada; Bob P3 do Code; teste de injeção ponta a ponta |
+| Intuition | 1ª fonte opt-in decidida pelo Gegê; Bob P3 |
 
 ## 8. Dívidas técnicas e riscos residuais (não reabrir sem fato novo)
 **Memória e armazém**
@@ -150,6 +200,12 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - Uma alegação citada é retida (conservador).
 - Competências: medidas com o Gemma (n = 4 por domínio, 1 repetição): sem ganho e +26% de latência; desligadas. Reavaliar com mais casos antes de adotar.
 - Restauração: sem fonte mais nova sobrevivente, o esquecido posterior ao backup volta (o relatório avisa); cópias fora da Athena não são alcançadas.
+
+**Privacidade de saída (limite conhecido)**
+- Metades de um valor protegido separadas por PALAVRAS em frases diferentes vazam mesmo com a retenção (`test_streaming_fronteira`, xfail estrito). Correção proposta: fragmentos de valores CONHECIDOS da sessão no Privacy Core (com o Bob).
+
+**Audição**
+- O detector por energia é básico (ruído não estacionário, música) → um VAD neural vai ao benchmark.
 
 **Servidor e testes**
 - O servidor não repassa `canal`/`operacao`/`competencia` ao cliente; isso fica para a integração.

@@ -146,7 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--iniciar", action="store_true")
     ap.add_argument("--servidor", action="store_true")
     a = ap.parse_args(argv)
-    cfg, bruto = carregar_candidata(a.config)
+    try:
+        cfg, bruto = carregar_candidata(a.config)
+    except (tomllib.TOMLDecodeError, KeyError, ValueError, OSError, TypeError) as exc:
+        print(f"configuração inválida ({type(exc).__name__}): corrija o arquivo; nada foi iniciado.")
+        return 3
     problemas = portao(cfg, bruto)
     print(texto_do_painel(painel(cfg, portao_ok=not problemas)))
     if problemas:

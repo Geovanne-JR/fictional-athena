@@ -55,15 +55,19 @@ O pacote `f6d7270` cobre a memória F03, a pesquisa e o servidor/HUD **como esta
 | `resultado` + léxico: categorias `tarefa`, `codigo` e as formas indiretas de `tentativa` | honestidade/verificador | **P2 delta** |
 | `scripts/memoria/backup_armazem.py`, `restaurar_armazem.py` | segredos (chave, tombstones, reaplicação) | **P2 delta** |
 | `candidata.py` (portão de dados sintéticos) | separação dado real × laboratório | **P2 delta** |
+| F11: `persistencia._conectar` + scripts de backup/restauração (URI do SQLite escapada) | segredos (onde o banco é aberto e se é somente leitura) | **P2 delta** |
+| F11: `admin.py` (lê o banco em `mode=ro`, Ollama em loopback, `nvidia-smi`, backup sob trava) | segredos, rede local, ferramenta do sistema | **P2 delta** |
+| F11: `candidata.main` (config inválida falha fechada) | separação dado real × laboratório | **P2 delta** |
 | `voz.py` (winsound, arquivo temporário) | ferramenta do sistema | **P3, só quando ligar a voz** |
-| `codigo.py` + `codigo_politica.py` | sistema de arquivos e segredos | **P3, só quando integrar o Code** |
+| `codigo.py` + `codigo_politica.py` + `code_servico.py` (F11) | sistema de arquivos e segredos | **P3, só quando integrar o Code** (com o transporte local, F-ADR-016) |
+| `audicao.py` (F11, sem microfone) | dispositivo de áudio, quando houver fonte real | **P3, só quando ligar a escuta** (com o motor de STT escolhido, F-ADR-015) |
 | `iniciativa.py` | — (sem fonte real) | P3 quando existir a 1ª fonte |
 | autoconhecimento, reações, competências, campos `fala*` da presença, HUD (acervo local) | nenhuma do AGENTS | Codex já revisou; sem Bob |
 
 **Estratégia mais econômica que preserva a independência e a cobertura:**
 1. **P1** = o pacote `f6d7270` como está (pronto, hash conferido; 0,3–0,6 Bobcoin).
 2. Correções da P1 na branch mais recente.
-3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB; estimativa 0,25–0,45 Bobcoin). Ele confere também as correções da P1.
+3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB até a F10, **~180 KB com a F11** (admin ~11 KB + diffs pequenos); estimativa 0,25–0,5 Bobcoin). Ele confere também as correções da P1.
 4. **P3** só quando cada integração for de fato acontecer (voz, Code, iniciativa), sem gasto agora.
 
 O Bob recebe material autocontido; as revisões do Codex não substituem a P2. Teto por chamada: `--max-cost 3`. Tudo depende da autorização financeira do Gegê.
@@ -96,5 +100,7 @@ O Bob recebe material autocontido; as revisões do Codex não substituem a P2. T
 | Memória F03 + servidor/HUD F04.1 + pesquisa | rodada 1 (pacote `f6d7270`) e o "ok" do Gegê; a pesquisa exige também a conferência dos links |
 | Esquema v4 + Ariadne | rodada 2 (delta) + "ok" |
 | Voz | escolha do motor (benchmark) + ligação ao serviço + Bob (delta) |
-| Athena Code | autorização por escopo de arquivo na política + integração + Bob |
+| Athena Code | política por projeto/arquivo/finalidade (F10) + contrato de serviço (F11) prontos; falta o transporte local autenticado, a extensão fina e o Bob (P3) |
+| Escuta (STT) | benchmark dos candidatos da F-ADR-015 com áudio gravado de propósito (sem microfone ao vivo), VAD validado (Silero) antes do barge-in, decisão do Gegê e Bob (P3) |
+| Administração (`admin`) | P2 delta + "ok" do Gegê |
 | Autoconhecimento, reações, competências, iniciativa sem fonte | "ok" do Gegê sobre a revisão do Codex e a suíte (sem gatilho de Bob) |

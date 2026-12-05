@@ -14,6 +14,8 @@ A auditoria consolidada do Bob cobre a árvore `f6d7270` (pacote em `checkpoints
 
 | F10 (`fenix/f10-candidata`) | **`servidor.mensagem_do_evento`** (repassa o rótulo `canal`); **novos** `candidata.py` + `config/athena_candidata.toml` (portão de laboratório), `codigo_politica.py` (isolado), `scripts/memoria/restaurar_armazem.py`; autoconhecimento (entrada de competências); léxico (formas indiretas de `tentativa`) | **servidor** e **segredos** (restauração lê chave/tombstones) | **P2 delta** (servidor, restauração, portão); o Code fica no P3 | experimental; candidata só com dados sintéticos |
 
+| F11 (`fenix/f11-maturidade`) | **`persistencia._conectar` e os scripts de backup/restauração: URI do SQLite escapada** (bug anterior: um `#` ou `%xx` no caminho criava o banco em outro lugar e perdia o `mode=ro`); `candidata.main` (config inválida → código 3, sem traceback); **novos** `admin.py` (diagnóstico sanitizado; lê o banco SÓ em `mode=ro`; consulta o Ollama só em 127.0.0.1, sem proxy; backup com a trava presa), `audicao.py` (contrato de STT + VAD por energia, **sem microfone**, prova de conceito com áudio sintético), `code_servico.py` (contrato JSON somente leitura para clientes, **sem transporte**) | **segredos/armazém** (URI, admin lê o banco), **rede local** (admin → Ollama em loopback), ferramenta do sistema (`nvidia-smi`) | **P2 delta** (persistência, scripts, admin, candidata); audição e `code_servico` no **P3** com a voz/o Code | experimental; nada ligado ao serviço |
+
 Estratégia de homologação, custos e riscos da migração v4: `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## Pontos de atenção para quem auditar

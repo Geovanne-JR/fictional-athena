@@ -37,7 +37,7 @@ def fazer_backup(origem: Path, destino: Path) -> dict:
         raise SystemExit("origem sem memoria.db e chave.hmac")
     pasta = destino / time.strftime("armazem-%Y%m%d-%H%M%S")
     pasta.mkdir(parents=True, exist_ok=False)
-    fonte = sqlite3.connect(f"file:{origem / 'memoria.db'}?mode=ro", uri=True)
+    fonte = sqlite3.connect((origem / "memoria.db").resolve().as_uri() + "?mode=ro", uri=True)
     alvo = sqlite3.connect(pasta / "memoria.db")
     try:
         fonte.backup(alvo)                      # instantâneo consistente (inclui o que está no WAL)
@@ -53,7 +53,7 @@ def fazer_backup(origem: Path, destino: Path) -> dict:
 def conferir(pasta: Path, gravar: bool = False) -> dict:
     """Só leitura: integridade, versão do esquema, contagens (sem valores) e hashes dos dois arquivos."""
     pasta = Path(pasta)
-    con = sqlite3.connect(f"file:{pasta / 'memoria.db'}?mode=ro", uri=True)
+    con = sqlite3.connect((pasta / "memoria.db").resolve().as_uri() + "?mode=ro", uri=True)
     try:
         meta = dict(con.execute("SELECT chave, valor FROM meta").fetchall())
         tabelas = {t for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}

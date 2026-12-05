@@ -54,7 +54,7 @@ def _db(fonte: Path) -> Path:
 
 def _instantaneo(db: Path) -> tuple[dict, set[bytes]]:
     """Metadados e tombstones lidos na MESMA transação de leitura (mesma geração)."""
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, isolation_level=None)
+    con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None)
     try:
         con.execute("BEGIN")
         meta = dict(con.execute("SELECT chave, valor FROM meta").fetchall())
@@ -71,7 +71,7 @@ def conferir_backup(backup: Path) -> str:
     for nome in ("memoria.db", "chave.hmac"):
         if _sha256(backup / nome) != manifesto["sha256"][nome]:
             raise SystemExit(f"backup adulterado ou incompleto: {nome} não bate com o manifesto")
-    con = sqlite3.connect(f"file:{backup / 'memoria.db'}?mode=ro", uri=True)
+    con = sqlite3.connect((backup / "memoria.db").resolve().as_uri() + "?mode=ro", uri=True)
     try:
         if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise SystemExit("backup com integridade quebrada")
@@ -187,7 +187,7 @@ def auditar_backups(pasta: Path, fonte: Path) -> list[dict]:
     meta_fonte, digests = _instantaneo(_db(Path(fonte)))
     saida = []
     for b in sorted(p for p in Path(pasta).iterdir() if (p / "memoria.db").exists()):
-        con = sqlite3.connect(f"file:{b / 'memoria.db'}?mode=ro", uri=True)
+        con = sqlite3.connect((b / "memoria.db").resolve().as_uri() + "?mode=ro", uri=True)
         try:
             imp = dict(con.execute("SELECT chave, valor FROM meta").fetchall()).get("chave_impressao")
             mesma = bool(imp) and imp == meta_fonte.get("chave_impressao")
