@@ -82,6 +82,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 - Replays do HUD: `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo versionado estiver defasado).
 - Mutação rápida para conferir que um teste enxerga a regra: remover a condição, rodar o arquivo, ver falhar, restaurar (feito para `not com_fatos` e para o filtro de `_fatos` nas fontes).
 
+- Desempenho: `python scripts/desempenho/medir_desempenho.py [--gemma]`; resultados e gargalos em `docs/fenix/DESEMPENHO.md` (05/12).
+
 ## 8. Riscos residuais aceitos (não reabrir sem fato novo)
 - "Entrega = despacho": o Ollama pode incorporar um pedido já despachado depois de um esquecimento; o cache KV interno do Ollama não é controlado. Esquecimento durante despacho lento (> 10 s) FALHA (nunca confirma falso).
 - Fala do próprio usuário no histórico não é redigida após esquecer.

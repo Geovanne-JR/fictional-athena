@@ -14,6 +14,7 @@ O STATUS completo, com informações de operação e segurança, fica no dossiê
 | **F05** voz | **Arquitetura experimental implementada** (`athena/voz.py`, F-ADR-008): interface agnóstica ao motor, fila limitada, cancelamento/interrupção, volume, estados honestos, sessão/turno, descarte de obsoleto, lista de permissão por canal (rodapé e memória nunca falados). Sintetizador simulado + bipes; reprodução Windows sem dependência nova. **Não ligada ao servidor** (auditoria pendente). Benchmark preparado (corpus 66 itens + `medir_tts.py`); dados oficiais conferidos: Kokoro ~328 MB (+ espeak-ng), Qwen3-TTS 1.7B ~4,5 GB, ambos Apache-2.0. **Nenhum modelo baixado.** |
 | **Reações** (F04/F05) | Contrato experimental (`athena/reacoes.py`, `docs/fenix/CONTRATO_REACOES.md`): 14 IDs estáveis, prioridade por evidência, pulsos ≤ 900 ms, sincronia com a voz, manifesto de arte com caminhos validados. HUD/avatar/identidade visual **inalterados**. |
 | **Suíte** (`scripts/isolamento/suite_isolada.ps1`) | `fenix/f04-hud` `f6d7270`: 1484 · **`fenix/f05-voz`: 1622 aprovados, 0 falhas, 0 tentativas de rede externa** (05/12). |
+| **Desempenho** (05/12) | Linha de base em `docs/fenix/DESEMPENHO.md` (medidor `scripts/desempenho/medir_desempenho.py`): núcleo ~11 ms/turno sem o modelo; Gemma quente 36 tok/s, turno ~2,3 s; **1ª carga do dia 112 s** contra 9 s com cache (a investigar); VRAM 10,3 GB com o Gemma (o Qwen3-TTS 1.7B não cabe junto). Nada otimizado. |
 | Dados reais | **Nenhum.** |
 
 ## Próximos passos
