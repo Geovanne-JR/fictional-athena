@@ -1,4 +1,4 @@
-# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 06/12/2026, Operação Argos II)
+# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 06/12/2026, Tríade + AVE)
 
 **Entrada curta: `docs/fenix/COMECE_AQUI.md`.** Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
@@ -22,7 +22,9 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 | `fenix/f11-maturidade` | `e49c0c5` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
 | `fenix/f12-prealfa` | `d60adc5` | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
 | `fenix/operacao-argos` | `7dd1129` | `athena-argos` | auditoria transversal: 16 correções com regressão (`tests/test_argos.py`), matriz de invariantes, achados, simplificação (`docs/argos/`), pacote P2-Argos | experimental; nada novo ligado |
-| `fenix/argos-ii` | `8013e9a` (+ docs) | `athena-argos2` | sessões web revogáveis, exclusão persistente de tarefas, restauração recuperável, links por endereço, voz/iniciativa/Code; `docs/argos/ARGOS_II.md`; pacote P2-final | experimental; nada novo ligado |
+| `fenix/argos-ii` | `28453ca` | `athena-argos2` | sessões web revogáveis, exclusão persistente de tarefas, restauração recuperável, links por endereço, voz/iniciativa/Code; `docs/argos/ARGOS_II.md`; pacote P2-final | experimental; nada novo ligado |
+| `fenix/triade` | ver `git log -1` | `athena-triade` | Atlas/Cronos/Hefesto, aplicador de entregas do Codex, responsabilidades (`docs/colaboracao/`) | ferramentas e docs; `athena/` intocado |
+| `fenix/ave` | ver `git log -1` | `athena-ave` | Athena Expressive Voice (pesquisa, protocolo, Diretor de Expressividade PoC) — worktree do Codex | experimental, isolado |
 
 Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa` → `operacao-argos` → `argos-ii`. **A árvore mais recente é a `argos-ii`; toda nova fatia parte dela.**
 
@@ -256,6 +258,7 @@ Além disso:
 Outros agentes:
 - **Codex independente:** `codex exec --sandbox read-only --skip-git-repo-check --ephemeral --color never -C <pasta> -o <parecer.md> - < <entrada.txt>`. O material vai embutido por stdin, porque o sandbox read-only não lê a worktree nesta máquina.
   Nunca em segundo plano dentro de um comando que termina antes: o processo do Codex é encerrado junto.
+- **Codex como IMPLEMENTADOR nesta máquina:** `codex --search exec -m gpt-6.2-astra -c model_reasoning_effort="high" --sandbox read-only ...`; o sandbox de escrita não existe no Windows (CLI 0.172), então o Codex entrega arquivos completos e quem coordena aplica com `scripts/colaboracao/aplicar_entrega.py`, testa e devolve números (`docs/colaboracao/RESPONSABILIDADES.md`).
 - **Antigravity/Gemini:** não configurado.
 - **Copilot:** sem CLI de delegação; só pelo editor.
 
