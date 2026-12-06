@@ -56,12 +56,15 @@ EXIGE = {"busca": {"busca"}, "leitura": {"leitura"}, "web": {"busca", "leitura"}
          "tarefa": {"tarefa"},
          # F09: a Athena NÃO executa, instala, commita nem edita código (Athena Code é somente leitura). Nenhuma
          # ferramenta produz esta evidência: a alegação é SEMPRE retida, mesmo com outra operação confirmada.
-         "codigo": {"execucao_de_codigo"}}
+         "codigo": {"execucao_de_codigo"},
+         # Argos ARG-14: a Athena NÃO tem câmera, microfone nem tela ligados. "Vi sua cara de estresse" (Gemma real,
+         # F12) é percepção inventada; nenhuma ferramenta produz esta evidência: a alegação é SEMPRE retida.
+         "percepcao": {"percepcao_sensorial"}}
 DESCRICAO_CATEGORIA = {"busca": "pesquisa", "leitura": "leitura de página", "web": "pesquisa na internet",
                        "pc": "leitura do PC", "escrita": "anotação ou gravação", "qualquer": "verificação",
                        "fonte": "fonte que não veio dos resultados", "tentativa": "tentativa de pesquisa",
                        "manutencao": "alteração da memória", "tarefa": "alteração de tarefas",
-                       "codigo": "execução ou alteração de código"}
+                       "codigo": "execução ou alteração de código", "percepcao": "ver ou ouvir você"}
 
 
 @dataclass(frozen=True)
@@ -110,7 +113,10 @@ def verificar_afirmacoes(resposta: str, resultados: Iterable[Resultado]) -> tupl
     # "Tentei pesquisar (de novo)" não exige resultado confirmado: exige uma TENTATIVA real neste turno,
     # isto é, efeito externo admitido numa operação de busca (mesmo que tenha falhado). Recusa, modo
     # offline e reaproveitamento do cache não começaram nada e não contam.
-    tentou = any(r.ferramenta == "buscar_web" and r.efeitos and not r.reaproveitado for r in resultados)
+    # Argos ARG-07: só conta um efeito que ENVIOU algo (busca/http); DNS que falhou antes do envio não é "tentei".
+    tentou = any(r.ferramenta == "buscar_web" and not r.reaproveitado
+                 and any(isinstance(e, dict) and e.get("tipo") not in (None, "dns") for e in r.efeitos)
+                 for r in resultados)
     faltando = set()
     for e in analise.de(lexico.TipoEvidencia.AFIRMACAO_EXECUCAO):
         if e.categoria == "tentativa":
@@ -255,6 +261,12 @@ class FontesDoTurno:
             novos.append(visto)
         dados = {k: v for k, v in r.dados.items() if k != "resultados"}
         dados.update(resultados=novos, como_citar=COMO_CITAR)
+        if not novos:
+            # Argos ARG-06: a busca "confirmada" cujos itens foram TODOS descartados (sem link público verificável)
+            # não comprova nada: vira FALHOU (sem evidência), mantendo os efeitos (a tentativa aconteceu).
+            dados["obs"] = "a busca não trouxe nenhuma fonte verificável: não diga que encontrou"
+            return dataclasses.replace(r, desfecho=Desfecho.FALHOU, dados=dados, motivo="sem_fonte_verificavel",
+                                       evidencias=frozenset())
         return dataclasses.replace(r, dados=dados)
 
     def _refs_citadas(self, texto: str) -> list[int]:

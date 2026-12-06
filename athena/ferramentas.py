@@ -179,6 +179,11 @@ def executar(nome: str, argumentos: dict | None, ctx: ContextoTurno | None = Non
         # Piloto F02: a capacidade é conferida AQUI, não só no que o modelo vê (esquemas).
         return Resultado(f.nome, Desfecho.RECUSADO, {"erro": OBS_CAPACIDADE, "obs": OBS_CAPACIDADE},
                          "capacidade_nao_autorizada")
+    if isinstance(ctx, ContextoTurno) and not ctx.vigente:
+        # Argos ARG-05: turno encerrado não executa NADA, nem leitura local (antes só a saída externa conferia).
+        # Depois da capacidade, para manter a precedência do motivo ("fechar não amplia", piloto F02).
+        return Resultado(f.nome, Desfecho.RECUSADO, {"erro": "a autorização deste turno acabou; nada foi executado"},
+                         ctx.motivo or "turno_encerrado")
     if not f.ativa:
         return Resultado(f.nome, Desfecho.INDISPONIVEL, {"erro": "ferramenta desligada"}, "desligada")
     args = argumentos if isinstance(argumentos, dict) else {}

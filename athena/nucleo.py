@@ -122,7 +122,10 @@ MOTIVOS_DE_RECUSA = {
     "pedidos_multiplos": "um pedido de anotação por vez", "pedido_misto": "a mensagem misturava outro pedido",
     "fatos_multiplos": "um fato por vez", "fato_vazio": "não havia fato para anotar",
     "fato_longo": "o fato era longo demais", "negacao_no_fato": "o fato tinha negação (fica ambíguo)",
-    "fato_nao_admitido": "por enquanto só guardo fatos simples sobre estudos, projetos e preferências",
+    # Argos ARG-15: o motivo antigo ("só guardo fatos simples sobre estudos...") era falso para "salva no meu Drive" e
+    # para preferência dita noutra forma; agora diz o que de fato limita: o formato e o destino (só a própria memória).
+    "fato_nao_admitido": ("não entendi como um fato para a minha memória (eu guardo fatos simples ditos como "
+                          "\"anota que gosto de …\"; não tenho acesso a Drive, e-mail ou outros serviços)"),
     "tema_sensivel": "assunto sensível (saúde, religião, dinheiro...) não é guardado",
     "dado_protegido": "tinha dado pessoal ou protegido", "valor_esquecido": "esse fato foi esquecido antes e não volta",
     "classificacao_falhou": "a proteção de dados não conseguiu conferir", "sem_contexto": "a proteção do turno não estava ativa",
@@ -192,6 +195,9 @@ class Athena:
             motivo = MOTIVOS_DE_RECUSA.get(decisao.motivo, "o pedido não era um fato simples e inequívoco")
             return RESPOSTA_RECUSADA.format(motivo=motivo), Resultado("memoria", Desfecho.RECUSADO, {}, decisao.motivo)
         with self._trava_memoria:  # servidor web: uma operação por vez na conexão compartilhada
+            if not ctx.vigente:   # Argos ARG-16: a espera pela trava separa decisão e escrita; confere de novo
+                return (RESPOSTA_RECUSADA.format(motivo=MOTIVOS_DE_RECUSA["sem_contexto"]),
+                        Resultado("memoria", Desfecho.RECUSADO, {}, "turno_encerrado"))
             try:
                 arm = self._armazem()
             except Exception:  # noqa: BLE001 — armazém não abriu (chave divergente, disco...): nada gravado
@@ -267,7 +273,11 @@ class Athena:
     def _escrever_tarefa(self, tarefas, d, texto: str, ctx) -> Iterator[Evento]:
         kw = dict(origem=texto, turno=ctx.id, canal=self.cfg.canal_memoria)
         try:
-            if d.operacao == "criar":
+            if not ctx.vigente:
+                # Argos ARG-16: a decisão aconteceu ANTES de um `yield` (fase "iniciada"); quem consome pode demorar.
+                # A escrita confere a vigência de novo, imediatamente antes de tocar no armazém.
+                r = Resultado("tarefas", Desfecho.RECUSADO, {}, "turno_encerrado")
+            elif d.operacao == "criar":
                 r = tarefas.criar(d.titulo, projeto=d.projeto, prazo=d.prazo, prioridade=d.prioridade, **kw)
             elif d.operacao == "atualizar":
                 r = tarefas.atualizar(d.ref, d.campo, {"prazo": d.prazo, "prioridade": d.prioridade,

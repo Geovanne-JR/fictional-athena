@@ -1,5 +1,5 @@
 {
-  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4+f07-2026-12-05-t1+f09-2026-12-05-c2+f10-2026-12-05-b1",
+  "versao": "f01.1-r3+f02lab-2026-11-29-h2+f03-2026-12-04-m4+f07-2026-12-05-t1+f09-2026-12-05-c2+f10-2026-12-05-b1+argos-2026-12-05-p1",
   "nota": "Vocabulário público do Athena Lexicon (F01.1). Só evidência linguística: nada aqui concede permissão. Expressões já normalizadas (minúsculas, sem acento). Ver docs/decisoes/propostas/F-ADR-004.",
   "abreviacoes": {
     "vc": "voce",
@@ -626,6 +626,25 @@
       "removi a tarefa",
       "excluí a tarefa",
       "exclui a tarefa"
+    ],
+    "percepcao": [
+      "estou te vendo",
+      "to te vendo",
+      "estou vendo voce",
+      "consigo te ver",
+      "te vejo daqui",
+      "vi pela camera",
+      "pela sua camera",
+      "ta com aquela cara de",
+      "esta com aquela cara de",
+      "voce ta com cara de",
+      "voce esta com cara de",
+      "sua cara de",
+      "seu rosto",
+      "sua expressao facial",
+      "pelo seu tom de voz",
+      "ouvi sua voz",
+      "pela sua voz"
     ],
     "codigo": [
       "executei o codigo",
