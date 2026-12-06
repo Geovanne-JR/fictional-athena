@@ -124,16 +124,18 @@ class Projecao:
         instancia = dado.get("instancia") if isinstance(dado.get("instancia"), str) else ""
         if instancia in self._instancias_velhas:
             return q                                                    # instância substituída: atrasada
+        # Argos ARG-12: sessão e turno são conferidos ANTES de trocar a instância ativa. Antes, um evento de outro
+        # turno (descartado logo depois) já aposentava a instância certa, e a atualização legítima seguinte se perdia.
+        turno, sessao = dado.get("turno") or "", dado.get("sessao") or ""
+        if (turno and turno != q.turno) or (sessao and self._sessao_id and sessao != self._sessao_id):
+            return q
+        if estado in ("sintetizando", "falando") and not (turno and turno == q.turno):
+            return q
         if instancia != self._instancia_voz:
             if self._instancia_voz:
                 self._instancias_velhas.add(self._instancia_voz)
             self._instancia_voz, self._revisao_voz = instancia, -1      # outra instância: revisões recomeçam
         if rev <= self._revisao_voz:
-            return q
-        turno, sessao = dado.get("turno") or "", dado.get("sessao") or ""
-        if (turno and turno != q.turno) or (sessao and self._sessao_id and sessao != self._sessao_id):
-            return q
-        if estado in ("sintetizando", "falando") and not (turno and turno == q.turno):
             return q
         self._revisao_voz = rev
         desfecho = dado.get("desfecho") if dado.get("desfecho") in DESFECHOS_FALA else ""

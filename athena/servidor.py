@@ -235,6 +235,7 @@ class Servico:
                 self.expirar_se_parada()
             finally:
                 self.trava.release()
+                self._notificar()     # Argos ARG-13: a trava foi segurada; quem leu "ocupada" é avisado
         if HISTORICO_PROTEGIDO:
             return []  # modo protegido: texto cru da memória não sai por HTTP
         nome = {"user": "voce", "assistant": "athena"}
@@ -355,6 +356,7 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
             athena.memoria.limpar()
         finally:
             servico.trava.release()
+            servico._notificar()       # Argos ARG-13: quem viu "ocupada" durante a limpeza é avisado que liberou
         return Response(status_code=204)
 
     @app.websocket("/ws")
