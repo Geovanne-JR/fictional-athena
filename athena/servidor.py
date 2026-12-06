@@ -16,7 +16,6 @@ Segurança (decisão 007):
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import json
 import logging
@@ -76,17 +75,94 @@ def mensagem_do_evento(ev) -> dict:
 CANAIS_DO_TEXTO = frozenset({"resposta", "rodape", "memoria", "resposta_memoria"})
 
 
-def valor_do_cookie(token: str) -> str:
-    """Derivado do token: trocar o token no .env invalida os cookies antigos."""
-    return hmac.new(token.encode(), b"athena-sessao-web-v1", hashlib.sha256).hexdigest()
+class SessoesWeb:
+    """Argos II ARG-28 (decisão do Gegê, F-ADR-018 A): sessões web INDIVIDUAIS e REVOGÁVEIS, só em RAM.
+    - ID opaco de 256 bits (`secrets.token_urlsafe(32)`), nunca reemitido; reinício do servidor = tudo inválido.
+    - Prazo absoluto; revogação individual (`/api/sair`) e global (`/api/sair_de_todos`).
+    - Cada conexão WS fica associada a UMA sessão; revogar fecha as conexões dela (o fechamento é agendado no laço
+      dono da conexão, fora da trava) e nenhuma operação nova é admitida: a admissão acontece SOB a mesma trava.
+    - Não há revogação retroativa: o que já foi entregue ou já começou (efeito externo) não volta."""
+
+    def __init__(self, relogio: Callable[[], float] = time.monotonic, validade_s: float = COOKIE_DIAS * 86400):
+        self._trava = threading.Lock()
+        self._expira: dict[str, float] = {}
+        self._fechar: dict[str, set[Callable[[], None]]] = {}
+        self.relogio, self.validade_s = relogio, validade_s
+
+    def criar(self) -> str:
+        sid = secrets.token_urlsafe(32)
+        with self._trava:
+            self._expira[sid] = self.relogio() + self.validade_s
+            self._fechar[sid] = set()
+        return sid
+
+    def _vigente(self, sid: object) -> bool:                 # chamado SOB a trava
+        expira = self._expira.get(sid) if isinstance(sid, str) else None
+        if expira is not None and self.relogio() < expira:
+            return True
+        if expira is not None:                               # venceu: sai do registro (e as conexões fecham)
+            for f in self._retirar(sid):
+                f()
+        return False
+
+    def _retirar(self, sid: str) -> set[Callable[[], None]]:
+        self._expira.pop(sid, None)
+        return self._fechar.pop(sid, set())
+
+    def vigente(self, sid: object) -> bool:
+        with self._trava:
+            return self._vigente(sid)
+
+    def restante(self, sid: object) -> float:
+        """Segundos até a expiração (0 se não vigente): o laço do WS dorme no máximo até lá (revisão Codex)."""
+        with self._trava:
+            return max(0.0, self._expira[sid] - self.relogio()) if self._vigente(sid) else 0.0
+
+    def associar(self, sid: str, fechar: Callable[[], None]) -> bool:
+        with self._trava:
+            if not self._vigente(sid):
+                return False
+            self._fechar[sid].add(fechar)
+            return True
+
+    def desassociar(self, sid: str, fechar: Callable[[], None]) -> None:
+        with self._trava:
+            self._fechar.get(sid, set()).discard(fechar)
+
+    def admitir(self, sid: str, operacao: Callable[[], object]) -> tuple[bool, object]:
+        """A operação só começa se a sessão está vigente NESTE instante (mesma trava da revogação)."""
+        with self._trava:
+            if not self._vigente(sid):
+                return False, None
+            return True, operacao()
+
+    def revogar(self, sid: object) -> bool:
+        with self._trava:
+            existia = isinstance(sid, str) and sid in self._expira
+            fechar = self._retirar(sid) if existia else set()
+        for f in fechar:
+            f()
+        return existia
+
+    def revogar_todas(self) -> int:
+        with self._trava:
+            todas = [self._retirar(sid) for sid in list(self._expira)]
+        for fechar in todas:
+            for f in fechar:
+                f()
+        return len(todas)
 
 
-def autenticado(cabecalhos, cookies, token: str) -> bool:
+def bearer_valido(cabecalhos, token: str) -> bool:
     auth = cabecalhos.get("authorization", "")
-    if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), token.encode()):
+    return auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), token.encode())
+
+
+def autenticado(cabecalhos, cookies, token: str, sessoes: SessoesWeb | None = None) -> bool:
+    """Bearer (cliente nativo, por requisição; revogar = trocar o token) OU sessão web vigente (Argos II)."""
+    if bearer_valido(cabecalhos, token):
         return True
-    cookie = cookies.get(COOKIE, "")
-    return bool(cookie) and hmac.compare_digest(cookie.encode(), valor_do_cookie(token).encode())
+    return sessoes is not None and sessoes.vigente(cookies.get(COOKIE, ""))
 
 
 def origem_permitida(origem: str | None, hosts: list[str]) -> bool:
@@ -257,6 +333,7 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
         raise ValueError("ATHENA_TOKEN curto demais")
     hosts = [h.lower() for h in hosts]
     servico = Servico(athena, sessao_minutos)
+    sessoes = SessoesWeb()
 
     @asynccontextmanager
     async def ciclo(app):
@@ -266,6 +343,7 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
     app = FastAPI(title="Athena", docs_url=None, redoc_url=None, openapi_url=None, lifespan=ciclo)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     app.state.servico = servico
+    app.state.sessoes = sessoes
 
     @app.middleware("http")
     async def cabecalhos_de_seguranca(request: Request, chamar_proximo):
@@ -286,7 +364,7 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
         return resp
 
     def exigir_login(request: Request) -> JSONResponse | None:
-        if not autenticado(request.headers, request.cookies, token):
+        if not autenticado(request.headers, request.cookies, token, sessoes):
             return JSONResponse({"erro": "não autenticado"}, status_code=401)
         return None
 
@@ -320,7 +398,7 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
             await asyncio.sleep(1)  # freia tentativa em série
             return JSONResponse({"erro": "token errado"}, status_code=401)
         resp = Response(status_code=204)
-        resp.set_cookie(COOKIE, valor_do_cookie(token), max_age=COOKIE_DIAS * 86400,
+        resp.set_cookie(COOKIE, sessoes.criar(), max_age=COOKIE_DIAS * 86400,
                         httponly=True, secure=True, samesite="strict", path="/")
         return resp
 
@@ -328,7 +406,18 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
     def sair(request: Request):
         if erro := exigir_origem(request):
             return erro
+        sessoes.revogar(request.cookies.get(COOKIE, ""))    # Argos II: revoga NO SERVIDOR (idempotente)
         resp = Response(status_code=204)
+        resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+        return resp
+
+    @app.post("/api/sair_de_todos")
+    def sair_de_todos(request: Request):
+        """Argos II: revogação GLOBAL das sessões web (todos os aparelhos). Exige login e origem permitida."""
+        if erro := exigir_origem(request) or exigir_login(request):
+            return erro
+        n = sessoes.revogar_todas()
+        resp = JSONResponse({"revogadas": n})
         resp.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return resp
 
@@ -363,8 +452,23 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
     async def ws(websocket: WebSocket):
         # Checado no pedido de conexão, antes do accept: quem não passa leva
         # 403 e não ocupa nada (sugestão da auditoria do Bob).
-        if not (origem_permitida(websocket.headers.get("origin"), hosts)
-                and autenticado(websocket.headers, websocket.cookies, token)):
+        if not origem_permitida(websocket.headers.get("origin"), hosts):
+            await websocket.close(code=1008)
+            return
+        # Argos II: a conexão pertence a UMA sessão web (a do cookie); o Bearer ganha uma sessão só da conexão
+        # (a revogação global a alcança). A associação é feita ANTES do accept e conferida a cada admissão.
+        sid, efemera = websocket.cookies.get(COOKIE, ""), False
+        if bearer_valido(websocket.headers, token):
+            sid, efemera = sessoes.criar(), True
+        loop = asyncio.get_running_loop()
+        revogada = asyncio.Event()
+
+        def ao_revogar():                       # chamado de qualquer thread, fora da trava das sessões
+            try:
+                loop.call_soon_threadsafe(revogada.set)
+            except RuntimeError:
+                pass
+        if not sessoes.associar(sid, ao_revogar):
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -372,7 +476,6 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
             servico.aquecer_em_segundo_plano()
         # F04.1: presença sob assinatura (só o HUD pede); o app.js atual não recebe nada novo além de campos.
         projecao, assinada = Projecao(), False
-        loop = asyncio.get_running_loop()
         disponibilidade: asyncio.Queue = asyncio.Queue()
         ultima = {"ocupada": servico.ocupada}
 
@@ -399,9 +502,14 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
         servico.observar(avisar)
         receber = asyncio.ensure_future(websocket.receive_text())
         aviso = asyncio.ensure_future(disponibilidade.get())
+        fim_da_sessao = asyncio.ensure_future(revogada.wait())
         try:
             while True:
-                feitos, _ = await asyncio.wait({receber, aviso}, return_when=asyncio.FIRST_COMPLETED)
+                feitos, _ = await asyncio.wait({receber, aviso, fim_da_sessao}, return_when=asyncio.FIRST_COMPLETED,
+                                               timeout=sessoes.restante(sid) + 0.01)   # acorda na expiração
+                if fim_da_sessao in feitos or not sessoes.vigente(sid):
+                    await websocket.close(code=1008)          # Argos II: sessão revogada/expirada fecha a conexão
+                    return
                 if aviso in feitos:
                     aviso = asyncio.ensure_future(disponibilidade.get())
                     await publicar_disponibilidade()
@@ -435,17 +543,38 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
                         pass  # servidor desligando
 
                 # Revisão Codex: sessão e turno reservados JUNTOS, sob a trava do serviço, antes da thread começar.
-                identidade = servico.iniciar_turno(texto, entregar)
+                # Argos II: e a SESSÃO WEB conferida sob a trava dela no mesmo instante (revogada = nada começa).
+                admitida, identidade = sessoes.admitir(sid, lambda: servico.iniciar_turno(texto, entregar))
+                if not admitida:
+                    await websocket.close(code=1008)
+                    return
                 if identidade is None:
                     await enviar({"tipo": "ocupada"})
                     continue
                 sessao, turno = identidade
                 await enviar({"tipo": "inicio", "dado": {"turno": turno, "sessao": sessao}})
                 seq, falhou = 0, False
-                while (ev := await fila.get()) is not None:
+                while True:
+                    # Revisão Codex (Argos II): a espera do turno também observa a revogação (antes só a fila) e o
+                    # fim do turno não sai para sessão revogada. O turno termina no servidor; não há desfazer.
+                    proximo = asyncio.ensure_future(fila.get())
+                    feitos, _ = await asyncio.wait({proximo, fim_da_sessao}, return_when=asyncio.FIRST_COMPLETED,
+                                                   timeout=sessoes.restante(sid) + 0.01)
+                    if proximo not in feitos:
+                        proximo.cancel()
+                    if fim_da_sessao in feitos or not sessoes.vigente(sid):
+                        await websocket.close(code=1008)
+                        return
+                    if proximo not in feitos:
+                        continue
+                    if (ev := proximo.result()) is None:
+                        break
                     seq += 1
                     falhou = falhou or ev.get("tipo") == "erro"
                     await enviar({**ev, "turno": turno, "seq": seq})
+                if revogada.is_set() or not sessoes.vigente(sid):     # nem o "fim" sai para sessão revogada
+                    await websocket.close(code=1008)
+                    return
                 await enviar({"tipo": "fim", "dado": {"resultado": "falhou" if falhou else "concluido"},
                               "turno": turno, "seq": seq + 1})
                 await publicar_disponibilidade()   # outro turno pode ter começado enquanto este terminava (Codex r2)
@@ -453,8 +582,12 @@ def criar_app(athena: Athena, token: str, hosts: list[str], sessao_minutos: int 
             pass  # celular caiu: a resposta em andamento termina sozinha e fica na memória
         finally:
             servico.deixar_de_observar(avisar)
+            sessoes.desassociar(sid, ao_revogar)
+            if efemera:
+                sessoes.revogar(sid)
             receber.cancel()
             aviso.cancel()
+            fim_da_sessao.cancel()
 
     return app
 

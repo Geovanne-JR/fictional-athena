@@ -108,8 +108,9 @@ def test_entrar_da_cookie_seguro(cliente):
     assert r.status_code == 204
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie and "secure" in cookie
-    assert TOKEN.lower() not in cookie  # o cookie é derivado, não o token
-    cliente.cookies.set(servidor.COOKIE, servidor.valor_do_cookie(TOKEN))
+    assert TOKEN.lower() not in cookie  # o cookie é um ID de sessão opaco (Argos II), não o token
+    sid = r.headers["set-cookie"].split(";")[0].split("=", 1)[1]
+    cliente.cookies.set(servidor.COOKIE, sid)
     assert cliente.get("/api/historico").status_code == 200
 
 
