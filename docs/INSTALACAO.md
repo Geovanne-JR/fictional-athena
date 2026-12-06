@@ -17,8 +17,11 @@ O modelo fica guardado em `%USERPROFILE%\.ollama`, fora do projeto.
 ```powershell
 git clone https://github.com/Geovanne-JR/fictional-athena.git
 cd fictional-athena
-py -3.11 -m venv .venv
-.\.venv\Scripts\python -m pip install -e ".[dev]"
+uv venv --python 3.12 .venv                                              # recomendado (reproduzível)
+uv pip install --python .venv\Scripts\python.exe -r requirements-lock.txt
+uv pip install --python .venv\Scripts\python.exe --no-deps -e .
+.\.venv\Scripts\python scripts\hefestoerificar_instalacao.py          # confere versões e dados fora do git
+# alternativa sem uv: py -3.12 -m venv .venv; .\.venv\Scripts\python -m pip install -r requirements-lock.txt -e .
 copy config\perfil.exemplo.md config\perfil.md
 ```
 Edite o `config/perfil.md` com quem você é. Ele fica fora do git.
