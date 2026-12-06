@@ -477,9 +477,9 @@ class Tarefas:
         return Resultado(NOME, Desfecho.CONFIRMADO, {"tarefa": tid, "estado": novo}, evidencias=frozenset({"tarefa"}))
 
     def apagar(self, ref: str) -> Resultado:
-        """"Esquece a tarefa": remove a ficha, a proveniência e as origens órfãs numa transação e cria a obrigação
-        de limpeza física (mesmo protocolo da F03). SEM tombstone: a tabela de exclusões é da memória (F03) e
-        bloquearia um FATO de mesmo texto; tarefas não voltam ao modelo (marcador fixo), então não há reingestão."""
+        """"Esquece a tarefa": remove a ficha, a proveniência e as origens órfãs numa transação, grava a exclusão
+        persistente (Argos II / F-ADR-018: domínio `tarefa-v1`, identidade = HMAC(número, criação), sem título) e
+        cria a obrigação de limpeza física (mesmo protocolo da F03)."""
         if not self.arm.aberto:
             return self.arm._indisponivel()
         op = secrets.token_hex(16)
@@ -490,6 +490,13 @@ class Tarefas:
                     return Resultado(NOME, Desfecho.RECUSADO, {}, motivo)
                 origens = {o for (o,) in self.arm.db.execute("SELECT origem_id FROM tarefa_campos WHERE tarefa_id=?",
                                                              (tid,))}
+                criado = _um(self.arm.db.execute("SELECT criado FROM tarefas WHERE id=?", (tid,)))[0]
+                # Argos II ARG-25: exclusão PERSISTENTE (sem título), na mesma transação: uma restauração de backup
+                # anterior não traz a tarefa de volta. Domínio próprio: não bloqueia FATO nem tarefa nova de mesmo
+                # título (outra identidade).
+                from .persistencia import NORMALIZACAO_TAREFA
+                self.arm.db.execute("INSERT OR IGNORE INTO exclusoes(digest, normalizacao, criado) VALUES (?,?,?)",
+                                    (self.arm.identidade_de_tarefa(tid, criado), NORMALIZACAO_TAREFA, time.time()))
                 self.arm.db.execute("DELETE FROM tarefas WHERE id=?", (tid,))   # tarefa_campos em cascata
                 self._apagar_origens_orfas(origens)
                 self.arm.db.execute("INSERT INTO eventos(tipo, quantidade, criado) VALUES ('tarefa_apagada', 1, ?)",

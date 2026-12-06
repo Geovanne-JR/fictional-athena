@@ -157,7 +157,9 @@ def test_paridade_com_o_esquecer_do_armazem_inclusive_apelidos(tmp_path):
     arm = Armazem(a, s.registro())
     assert arm.esquecer("clube").confirmado                        # esquece pelo APELIDO
     arm.fechar()
-    rs.restaurar(backup, b, [a])
+    with pytest.raises(SystemExit, match="aceitar-atual-ilegivel"):    # Argos II: b tem OUTRA chave
+        rs.restaurar(backup, b, [a])
+    rs.restaurar(backup, b, [a], aceitar_atual_ilegivel=True)         # reconhecimento explícito
     for tabela in ("fatos", "apelidos", "origens", "exclusoes"):
         ca, cb = sqlite3.connect(a / "memoria.db"), sqlite3.connect(b / "memoria.db")
         try:

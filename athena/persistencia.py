@@ -210,9 +210,28 @@ class LeituraDeMemoria(AdmissaoDeEntrega):
         self.itens, self.total = itens, total
 
 
+# Argos II ARG-25 (F-ADR-018 B): tombstone de TAREFA apagada, na mesma tabela `exclusoes`, domínio próprio. A identidade
+# é o par (número, instante de criação): o número pode reaparecer num backup antigo, o par não; NENHUM título é guardado.
+NORMALIZACAO_TAREFA = "tarefa-v1"
+
+
+def marcador_de_troca(pasta: Path) -> Path:
+    """Argos II ARG-24: marcador durável de uma troca de restauração em andamento (ao lado da pasta do armazém)."""
+    pasta = Path(pasta)
+    return pasta.parent / f".{pasta.name}.troca.json"
+
+
+def identidade_de_tarefa(chave: bytes, tid: int, criado: float) -> bytes:
+    return hmac.new(chave, f"{NORMALIZACAO_TAREFA}:{int(tid)}:{float(criado)!r}".encode(), hashlib.sha256).digest()
+
+
 class Armazem:
     def __init__(self, pasta: Path, registro: RegistroPrivacidade, *, queda: Callable[[str], None] | None = None):
         self.pasta = Path(pasta)
+        if marcador_de_troca(self.pasta).exists():
+            # Argos II ARG-24: uma restauração parou NO MEIO da troca. Abrir agora criaria um banco vazio no lugar
+            # canônico (e a próxima restauração perderia as exclusões da geração guardada). Falha fechada.
+            raise ErroArmazem("restauração incompleta: rode scripts/memoria/restaurar_armazem.py --retomar")
         self.pasta.mkdir(parents=True, exist_ok=True)
         self.registro = registro
         self._queda = queda or (lambda _ponto: None)  # injeção de falhas nos testes; no-op em produção
@@ -307,6 +326,9 @@ class Armazem:
 
     def _hmac(self, prefixo: str, texto: str) -> bytes:
         return hmac.new(self._chave, f"{prefixo}:{texto}".encode(), hashlib.sha256).digest()
+
+    def identidade_de_tarefa(self, tid: int, criado: float) -> bytes:
+        return identidade_de_tarefa(self._chave, tid, criado)
 
     def _digest(self, valor: str) -> bytes:
         return self._hmac(NORMALIZACAO, normalizar(valor))

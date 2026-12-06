@@ -181,7 +181,8 @@ def test_apagar_remove_tudo_cria_obrigacao_de_limpeza_e_nao_toca_na_memoria(tmp_
     assert r.confirmado and r.dados["limpeza_fisica"] in ("concluida", "pendente")
     assert db.execute("SELECT COUNT(*) FROM tarefas").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM tarefa_campos").fetchone()[0] == 0
-    assert db.execute("SELECT COUNT(*) FROM exclusoes").fetchone()[0] == 0          # sem tombstone de tarefa
+    # Argos II / ARG-25 (decisão do Gegê, F-ADR-010 atualizada): UMA exclusão persistente, domínio próprio, sem título
+    assert db.execute("SELECT normalizacao FROM exclusoes").fetchall() == [("tarefa-v1",)]
     assert db.execute("SELECT COUNT(*) FROM fatos").fetchone()[0] == 1               # o fato igual continua
     assert t.arm.verificar()["problemas"] == []
     assert criar(t, "gosto de xadrez").confirmado                                    # recriar explicitamente pode
