@@ -1,11 +1,11 @@
-# Athena Fênix — STATUS público (05/12/2026, branch `fenix/f12-prealfa`; transição definitiva para o Codex)
+# Athena Fênix — STATUS público (05/12/2026, branch `fenix/operacao-argos`; transição definitiva para o Codex)
 
 O STATUS completo, com informações de operação e segurança, fica no dossiê privado. Este é o resumo técnico.
 
 | Item | Estado |
 |---|---|
 | Base | `dc4c8cd` (main, inalterada) · fundação homologada `73613e0` (`fenix/f01-fundacao`) |
-| **Branches (enviadas em 04/12)** | `fenix/f02-lab` `4af16d5` · `fenix/f03-memoria` `942fe8d` · `fenix/integracao` `64ac0a2` (merge `3556056`) · **`fenix/f04-hud`** `f6d7270` (árvore da auditoria) + `6b5d055` (documentação) + `ac84faa` (acervo do HUD) · **`fenix/f05-voz`** `5bf8a30` (a partir de `ac84faa`) · **`fenix/f07-ariadne`** `ad0107c` · **`fenix/f09-code-especialistas`** `70a4d0e` · **`fenix/f10-candidata`** `fc6f266` · `fenix/f11-maturidade` `e49c0c5` · **`fenix/f12-prealfa`** (a partir de `e49c0c5`). **Entrada única: `docs/fenix/COMECE_AQUI.md`.** Diferenciais posteriores à árvore auditada: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`. Passagem: `docs/fenix/TRANSICAO_CODEX.md` |
+| **Branches (enviadas em 04/12)** | `fenix/f02-lab` `4af16d5` · `fenix/f03-memoria` `942fe8d` · `fenix/integracao` `64ac0a2` (merge `3556056`) · **`fenix/f04-hud`** `f6d7270` (árvore da auditoria) + `6b5d055` (documentação) + `ac84faa` (acervo do HUD) · **`fenix/f05-voz`** `5bf8a30` (a partir de `ac84faa`) · **`fenix/f07-ariadne`** `ad0107c` · **`fenix/f09-code-especialistas`** `70a4d0e` · **`fenix/f10-candidata`** `fc6f266` · `fenix/f11-maturidade` `e49c0c5` · `fenix/f12-prealfa` `d60adc5` · **`fenix/operacao-argos`** (a partir de `d60adc5`). **Entrada única: `docs/fenix/COMECE_AQUI.md`.** Diferenciais posteriores à árvore auditada: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md`. Passagem: `docs/fenix/TRANSICAO_CODEX.md` |
 | **F01.1 / F01.2** | **Homologadas** (Bob 28/11: CONSOLIDAR). F01.2 r5 revisada pelo Codex, entra na auditoria da F03. |
 | **F02 v04.2** (personalidade) | Experimental (laboratório). |
 | **F02 pesquisa** | Bob 03/12: CORRIGIR (0,302548 Bobcoin) → condições resolvidas, menores corrigidos; teste real 04/12 dentro do roteiro; encerramento: domínio de exemplo não é fonte, data futura de evento vai ao roteador. **Experimental; homologação pendente da conferência dos links pelo Gegê** (`HOMOLOGACAO_PESQUISA_F02.md`). Versionada desligada. |
@@ -35,6 +35,7 @@ O STATUS completo, com informações de operação e segurança, fica no dossiê
 | **F12 Audiovisual (preparação)** | `INTEGRACAO_AUDIOVISUAL.md` + `scripts/audiovisual/validar_manifesto.py`: arte, motor de voz, STT, sincronia, interrupção, modos silencioso/discreto, instalação reversível. Nenhuma escolha artística ou vocal. Avaliação pessoal **adiada pelo Gegê** até a conclusão audiovisual. |
 | **F12 Cenários com o Gemma** | 16/17 critérios objetivos; todos os determinísticos ok; achado: o modelo inventa percepção ("vi sua cara") → proposta de categoria `percepcao` no verificador (`AVALIACAO_COTIDIANA_F12.md`). |
 | **F12 Auditorias** | P1 preservado; **P2 montado** (`checkpoints/auditoria-p2/`, árvore `cf8d242`, 206.383 bytes, SHA-256 `72A1E953…41AD130`, não executado); P3 reservado (voz, escuta, Code). |
+| **Operação Argos** (auditoria transversal, `docs/argos/`) | Claude + Codex (4 investigações independentes + revisão das correções); Bob preparado, não executado. **16 achados corrigidos** com regressão que falha no código original (`tests/test_argos.py`): numeração de tarefas reutilizada, executor com turno fechado, busca sem fonte "confirmada", pré-alfa aceitando a pasta real, diagnóstico do Ollama, presença/servidor, percepção inventada, motivo falso da memória, vigência antes da escrita, audição/reações/Code. **2 decisões do Gegê** (ARG-28 sessão web sem revogação; ARG-25 restauração devolve tarefas apagadas); 6 pendentes técnicos; matriz de invariantes com o escopo real de cada garantia. |
 | Dados reais | **Nenhum.** |
 
 ## Próximos passos

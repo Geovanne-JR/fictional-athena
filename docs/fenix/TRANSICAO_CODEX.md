@@ -1,4 +1,4 @@
-# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 05/12/2026, rodada F12)
+# Transição definitiva para o Codex — Athena Fênix (estado final do Claude, 06/12/2026, Operação Argos)
 
 **Entrada curta: `docs/fenix/COMECE_AQUI.md`.** Documento de passagem: o Codex deve conseguir coordenar daqui **sem as conversas do Claude**. Regras gerais: `AGENTS.md` (com a leitura do §10). Roadmap: `docs/fenix/ROADMAP.md`. Estado curto: `docs/fenix/STATUS.md`. Diferenciais e homologação: `docs/fenix/DIFERENCIAIS_HOMOLOGACAO.md` e `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
@@ -20,9 +20,10 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 
 | `fenix/f10-candidata` | `fc6f266` | `athena-f10` | candidata integrada (portão + painel), avaliação da Fragmentada com o Gemma, política de autorização do Code, restauração sem ressuscitar esquecidos, contratos voz/visual, roteiro de avaliação | experimental, desligado; **toca o servidor** (`mensagem_do_evento`) |
 | `fenix/f11-maturidade` | `e49c0c5` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
-| `fenix/f12-prealfa` | `cf8d242` (+ docs) | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
+| `fenix/f12-prealfa` | `d60adc5` | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
+| `fenix/operacao-argos` | ver `git log -1` | `athena-argos` | auditoria transversal: 16 correções com regressão (`tests/test_argos.py`), matriz de invariantes, achados, simplificação (`docs/argos/`), pacote P2-Argos | experimental; nada novo ligado |
 
-Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa`. **A árvore mais recente é a `f12`; toda nova fatia parte dela.**
+Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa` → `operacao-argos`. **A árvore mais recente é a `operacao-argos`; toda nova fatia parte dela.**
 
 ## 2. Arquitetura atual
 - **Núcleo** `athena/nucleo.py` (`Athena._turno`), na ordem:
@@ -129,6 +130,8 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 8. Avaliação cega da Fragmentada (`%USERPROFILE%\.athena-avaliacao\fragmentada-20261205-091303\respostas_cegas.json`, sem abrir `chave.json`).
 9. Avaliação pessoal integrada: **adiada pelo Gegê** até a conclusão audiovisual e a homologação (05/12). Até lá, só testes técnicos.
 10. Auditoria P2: pacote montado em `checkpoints/auditoria-p2/` (não executado).
+11. **Decisões da Argos:** ARG-28 (sessão web: sessões em RAM, geração persistida ou documentar) e ARG-25 (tarefas apagadas voltam numa restauração: tombstone de tarefa ou aviso). Ver `docs/argos/ACHADOS.md` §2.
+12. Auditoria P2-Argos: `checkpoints/auditoria-argos/` (não executado; depois do P2).
 
 ## 7. Testes e comandos
 - **Suíte isolada** (Windows, rede externa bloqueada e contada): `powershell -ExecutionPolicy Bypass -File scripts\isolamento\suite_isolada.ps1 -Py <python>`. Aceite: N passed, 0 failed, `tentativas de rede externa: 0`. Vários alvos: `-Alvos @("tests/a.py","tests/b.py")`.
@@ -211,6 +214,12 @@ Além disso:
 - Uma alegação citada é retida (conservador).
 - Competências: medidas com o Gemma (n = 4 por domínio, 1 repetição): sem ganho e +26% de latência; desligadas. Reavaliar com mais casos antes de adotar.
 - Restauração: sem fonte mais nova sobrevivente, o esquecido posterior ao backup volta (o relatório avisa); cópias fora da Athena não são alcançadas.
+
+**Operação Argos (pendentes; detalhes em `docs/argos/ACHADOS.md`)**
+- ARG-24: queda no meio da troca da restauração + abertura do armazém cria banco vazio; nova restauração ignora os tombstones da geração guardada (marcador durável de troca proposto).
+- ARG-22: link explícito aprovado pelo domínio (caminho inventado passa).
+- ARG-20 (latente): estado da rodada no objeto `Athena`; seguro enquanto o serviço serializa turnos.
+- Antes de integrar voz/audição/Code/iniciativa: ARG-29…33.
 
 **Privacidade de saída (limite conhecido)**
 - Corrigido na F12 (F-ADR-017). Limites declarados: partes < 4 ou < 1/3 do valor, sem dígito, separadas por espaço em pedaços curtos, por extenso, codificadas; valores que a sessão não conhece. Falso positivo assumido: token técnico que seja trecho longo de um valor conhecido.

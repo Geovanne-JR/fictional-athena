@@ -18,6 +18,8 @@ A auditoria consolidada do Bob cobre a árvore `f6d7270` (pacote em `checkpoints
 
 | F12 (`fenix/f12-prealfa`) | **`privacidade`: partes de valores protegidos conhecidos na fronteira de saída** (`_fragmentos_conhecidos`, `_na_saida`; `sanitizar_saida` passa a usá-los; `_apagar` em uma passagem); **novo** `prealfa.py` (lançador: verificação antes de iniciar, instantâneo do armazém sintético, perfis `--usar`/`--voltar`); `config/athena_cotidiana.modelo.toml` (só desenho, nada pendente ligado); `scripts/audiovisual/validar_manifesto.py` (somente leitura) | **segredos** (Privacy Core, saída) e **armazém** (instantâneo); Ollama em loopback | **P2** (privacidade, prealfa) | experimental; nada novo ligado |
 
+| Argos (`fenix/operacao-argos`) | correções de 16 achados (`docs/argos/ACHADOS.md` §1): `ariadne` (numeração monotônica, retomar), `ferramentas.executar` (turno encerrado), `resultado` (busca sem fonte = FALHOU; tentativa ≠ DNS; categoria `percepcao`), léxico, `nucleo` (vigência antes de escrever; motivo da recusa), `servidor` (aviso ao liberar), `presenca` (voz atrasada), `admin`, `candidata`/`prealfa` (isolamento sempre), `audicao`, `reacoes`, `codigo_politica` | segredos, armazém, servidor, rede local | **P2-Argos** (o delta); voz/audição/Code no P3 | experimental; nada novo ligado |
+
 Estratégia de homologação, custos e riscos da migração v4: `docs/fenix/CONSOLIDACAO_HOMOLOGACAO.md`.
 
 ## Pontos de atenção para quem auditar

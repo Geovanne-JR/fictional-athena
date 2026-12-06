@@ -12,7 +12,8 @@ Detalhes de cada item: `TRANSICAO_CODEX.md` (seções citadas entre parênteses)
   iniciativa (**P3**, quando cada integração acontecer).
 - **Candidata pré-alfa:** `python -m athena.prealfa` (só dados sintéticos). Avaliação pessoal do Gegê: **depois** da
   conclusão audiovisual e da homologação das capacidades usadas.
-- Branch mais recente: **`fenix/f12-prealfa`** (código `cf8d242`, a partir de `e49c0c5`). Suíte: 2062 aprovados, 0 falhas, 0 rede externa. Dados reais: **nenhum**.
+- **Operação Argos** (06/12): auditoria transversal; achados, matriz de invariantes e riscos em `docs/argos/` — leia `RELATORIO_MESTRE.md` antes de mexer numa fronteira.
+- Branch mais recente: **`fenix/operacao-argos`** (a partir de `d60adc5`); antes dela `fenix/f12-prealfa` (código `cf8d242`, a partir de `e49c0c5`). Suíte: 2062 aprovados, 0 falhas, 0 rede externa. Dados reais: **nenhum**.
 
 ## 2. Arquitetura (um turno)
 ```
@@ -63,6 +64,7 @@ Dívidas e riscos: §8. Recuperação e checkpoints: §9. Evidências para pesqu
 |---|---|---|---|---|
 | 1 | Auditoria **P1** (memória F03, pesquisa pós-auditoria, servidor/HUD) | Gegê (autoriza custo) | `checkpoints\auditoria-consolidada\executar-auditoria-bob-consolidada.ps1` (~0,3–0,6 Bobcoin, teto 1,0) | parecer registrado em `docs/decisoes/011-…`; achados reproduzidos por teste e corrigidos na branch mais recente |
 | 2 | Auditoria **P2** (diferenciais até a F12, árvore `cf8d242`, 206 KB, ~0,25–0,5 Bobcoin, teto 1,0) | Gegê | `checkpoints\auditoria-p2\executar-auditoria-bob-p2.ps1` (ver o LEIA.md do pacote) | idem, `docs/decisoes/012-…` |
+| 2b | Decidir ARG-28 e ARG-25; depois auditoria **P2-Argos** (delta das correções) | Gegê | `docs/argos/ACHADOS.md` §2 · `checkpoints\auditoria-argos\executar-auditoria-bob-p2.ps1` (~0,1–0,25 Bobcoin, teto 0,5) | decisões registradas; parecer em `docs/decisoes/013-…` |
 | 3 | Conferir os links da pesquisa | Gegê | `HOMOLOGACAO_PESQUISA_F02.md` | links conferidos e registrados |
 | 4 | Homologar (promover) | Gegê | registro em `docs/decisoes/` + STATUS; liberar as linhas de `config/athena_cotidiana.modelo.toml` na ordem do `PREALFA.md` §5 | config cotidiana copiada e carregando |
 | 5 | Backup + 1ª sessão com dado REAL, supervisionada | Gegê + coordenador | `admin backup` antes; perfil real só agora | sessão sem achado bloqueador |

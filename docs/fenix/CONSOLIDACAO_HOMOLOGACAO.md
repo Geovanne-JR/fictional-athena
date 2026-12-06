@@ -72,6 +72,8 @@ O pacote `f6d7270` cobre a memória F03, a pesquisa e o servidor/HUD **como esta
 3. **P2** = UM delta montado na árvore final, só com os arquivos da tabela (diffs + arquivos novos inteiros + os testes que provam cada invariante; ~165 KB até a F10, ~180 KB com a F11, **~220 KB montado na F12** (135 KB de produção + 83 KB de testes); estimativa 0,25–0,5 Bobcoin). **Montado em `checkpoints/auditoria-p2/`** (F12; ver o LEIA.md do pacote). Ele confere também as correções da P1.
 4. **P3** só quando cada integração for de fato acontecer (voz, Code, iniciativa), sem gasto agora.
 
+**P2-Argos** (06/12): delta `cf8d242` → árvore da Operação Argos (correções nas fronteiras auditadas + 4 perguntas abertas), `checkpoints/auditoria-argos/`, 0,1–0,25 Bobcoin, teto 0,5. Ordem: P1 → P2 → P2-Argos.
+
 O Bob recebe material autocontido; as revisões do Codex não substituem a P2. Teto por chamada: `--max-cost 3`. Tudo depende da autorização financeira do Gegê.
 
 ## 4. Migração do SQLite para a versão 4: riscos e procedimentos

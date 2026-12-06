@@ -23,12 +23,14 @@ ficam marcadas como tal. Nada aqui é conclusão científica: n pequeno, uma má
 | Verificador por evidência pega alegação falsa do modelo | frases reais do Gemma | pegava as diretas; "a busca não trouxe" (indireta) escapava → corrigido | **confirmada com correção** | `tests/test_honestidade_gemma.py` |
 | "Cache frio após o boot" explica a 1ª carga de 112 s | medição + histórico do PC | o PC não tinha reiniciado (4,5 dias) | **rejeitada**; causa em aberto | `docs/fenix/DESEMPENHO.md` |
 | Experiência integrada se sustenta com o modelo real | 8 cenários, 17 critérios prévios | 16/17; todos os determinísticos passam; achado de percepção inventada | **indício favorável** (n pequeno) | `docs/fenix/AVALIACAO_COTIDIANA_F12.md` |
+| Auditoria transversal com IAs complementares encontra defeitos que a suíte (2062) não pegava | 4 investigações independentes do Codex + análise sistêmica + reprodução que falha no original + mutação dirigida | 31 achados do Codex → 16 confirmados e corrigidos; 6/7 mutações nas proteções antigas detectadas; 1 camada redundante sem teste | **confirmada** no escopo | `docs/argos/` |
 
 ## 3. Resultados negativos preservados (não apagar)
 - Fragmentada sem ganho e mais lenta — inclusive o erro de medição corrigido ("tá desligada" não reconhecido).
 - Retenção insuficiente contra fragmentação (2 testes `xfail` estritos na F11, hoje regressões aprovadas).
 - Personalidade v0.3: respostas mais longas que a base.
 - Erro de medição da F12 ("Marquei como em andamento") e o bug da 1ª reanálise — corrigidos e documentados.
+- Argos: duas regressões introduzidas pelas próprias correções (precedência do motivo; teste que poluía o estado global) — pegas pela suíte completa.
 - Bug anterior de URI do SQLite (`#` no caminho) achado por teste novo na F11.
 
 ## 4. Medido × esperado (não confundir)
