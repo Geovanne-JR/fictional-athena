@@ -22,8 +22,10 @@ Invariantes (tests/test_iniciativa.py):
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 import threading
+import types
 from dataclasses import dataclass, field
 from typing import Mapping
 
@@ -152,24 +154,29 @@ class PortaoDeIniciativa:
         """Revoga (fonte), (fonte, finalidade) ou tudo. Apaga a fila correspondente e retira cartões visíveis; informa
         separadamente o que já foi visto (não revogável)."""
         with self._trava:
-            def alvo(f: str, fin: str) -> bool:
-                return (fonte is None or f == fonte) and (finalidade is None or fin == finalidade)
-            for k in [k for k in self._consentimentos if alvo(*k)]:
-                del self._consentimentos[k]
-            antes, visiveis = len(self._fila), len(self._visiveis)
-            self._fila = [(s, g) for s, g in self._fila if not alvo(s.fonte, s.finalidade)]
-            self._visiveis = {i: c for i, c in self._visiveis.items() if not alvo(c.fonte, c.finalidade)}
-            vistas = sum(n for k, n in self._vistos_por_fonte.items() if alvo(*k))
-            if fonte is not None and finalidade is None:
-                self._recuo.pop(fonte, None)
-            self._geracao += 1
-            return Revogacao(antes - len(self._fila), visiveis - len(self._visiveis), vistas)
+            return self._revogar_travado(fonte, finalidade)
+
+    def _revogar_travado(self, fonte: str | None, finalidade: str | None) -> Revogacao:
+        def alvo(f: str, fin: str) -> bool:
+            return (fonte is None or f == fonte) and (finalidade is None or fin == finalidade)
+        for k in [k for k in self._consentimentos if alvo(*k)]:
+            del self._consentimentos[k]
+        antes, visiveis = len(self._fila), len(self._visiveis)
+        self._fila = [(s, g) for s, g in self._fila if not alvo(s.fonte, s.finalidade)]
+        self._visiveis = {i: c for i, c in self._visiveis.items() if not alvo(c.fonte, c.finalidade)}
+        vistas = sum(n for k, n in self._vistos_por_fonte.items() if alvo(*k))
+        if fonte is not None and finalidade is None:
+            self._recuo.pop(fonte, None)
+        self._geracao += 1
+        return Revogacao(antes - len(self._fila), visiveis - len(self._visiveis), vistas)
 
     # ── entrada ──
     def admitir(self, sinal: Sinal, agora: float) -> str:
         """"aceito" ou o código do descarte. Sinal sem consentimento vigente nunca é guardado."""
         if problema := _problema(sinal):
             return problema
+        # Argos II ARG-31: parâmetros CONGELADOS na admissão (o dicionário do chamador pode mudar depois)
+        sinal = dataclasses.replace(sinal, parametros=types.MappingProxyType(dict(sinal.parametros)))
         with self._trava:
             geracao = self._consentimentos.get((sinal.fonte, sinal.finalidade))
             if geracao is None:
@@ -215,12 +222,16 @@ class PortaoDeIniciativa:
                 return atual                                  # contexto/cotas mudaram: motivo do bloqueio
             if atual.sinal != s:
                 return "outra_prioritaria"
+            try:                                              # Argos II ARG-31: o cartão é montado ANTES de
+                texto = MODELOS[s.finalidade].format(**s.parametros)   # consumir a fila e as cotas
+            except (KeyError, IndexError, ValueError):
+                return "parametros_invalidos"
             self._fila.remove((s, candidata.geracao))
             self._apresentados.append(agora)
             self._ultima_global = agora
             self._ultima_fonte[s.fonte] = agora
             self._proximo_id += 1
-            cartao = Cartao(self._proximo_id, s.fonte, s.finalidade, s.chave, MODELOS[s.finalidade].format(**s.parametros),
+            cartao = Cartao(self._proximo_id, s.fonte, s.finalidade, s.chave, texto,
                             {"fonte": s.fonte, "finalidade": s.finalidade, "motivo": s.motivo,
                              "criado_em": s.criado_em}, candidata.geracao)
             self._visiveis[cartao.id] = cartao
@@ -301,11 +312,13 @@ class PortaoDeIniciativa:
             return True
 
     def pare(self, cartao: Cartao) -> bool:
-        """"Pare com isso" = revogar a fonte inteira."""
+        """"Pare com isso" = revogar a fonte inteira. Argos II ARG-31: conferir o cartão e revogar na MESMA seção
+        crítica (antes, uma revogação + novo consentimento no intervalo fazia o cartão velho apagar o consentimento
+        NOVO)."""
         with self._trava:
-            if cartao.id not in self._visiveis:
+            if self._visiveis.get(cartao.id) is not cartao:
                 return False
-        self.revogar(cartao.fonte)
+            self._revogar_travado(cartao.fonte, None)
         return True
 
     def resumo(self) -> dict:

@@ -183,9 +183,10 @@ class Escuta:
                     return {"desfecho": "expirado", "eventos": [e.tipo for e in eventos]}
                 for e in detector.processar(pedaco):
                     eventos.append(e)
-                    if e.tipo == "inicio" and self.voz is not None and \
-                            self.voz.estado.estado in ("sintetizando", "falando"):
-                        self.voz.interromper("usuario_falou")      # barge-in: a fala do usuário vence
+                    if e.tipo == "inicio" and self.voz is not None:
+                        visto = self.voz.estado            # barge-in: a fala do usuário vence, mas SÓ a fala vista
+                        if visto.estado in ("sintetizando", "falando"):   # (Argos II ARG-29: atrasado não apaga
+                            self.voz.interromper("usuario_falou", sessao=visto.sessao, turno=visto.turno)  # a seguinte)
                     if e.tipo in ("fim", "teto"):
                         terminou = True
                 if terminou:
@@ -204,7 +205,7 @@ class Escuta:
             if not terminou:
                 detector.retirar_fala()                              # nada do bruto fica no detector
         if cancelar.is_set():                       # Argos ARG-17: fechar a fonte pode ter demorado; confere de novo
-            return {"desfecho": "cancelada", "eventos": [e.tipo for e in eventos]}
+            return {"desfecho": "cancelado", "eventos": [e.tipo for e in eventos]}
         try:
             t = self.reconhecedor.transcrever(audio, "pt", cancelar)
         except Exception:  # noqa: BLE001 — falha do motor: nada inventado
@@ -212,7 +213,7 @@ class Escuta:
         finally:
             del audio                                                 # o bruto não é guardado
         if cancelar.is_set():                       # ARG-17: cancelada DURANTE a transcrição: o texto não é entregue
-            return {"desfecho": "cancelada", "eventos": [e.tipo for e in eventos]}
+            return {"desfecho": "cancelado", "eventos": [e.tipo for e in eventos]}
         texto = t.texto.strip() if isinstance(t, Transcricao) and isinstance(t.texto, str) else ""
         if not texto:
             return {"desfecho": "sem_texto", "eventos": [e.tipo for e in eventos]}

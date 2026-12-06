@@ -152,6 +152,7 @@ class Voz:
         self._encerrada = False
         self._thread: threading.Thread | None = None
         self._fechou_reprodutor = False
+        self._reprodutor_ok = False                 # Argos II ARG-30: o fechamento do reprodutor deu certo?
         # avisos
         self._avisos_cond = threading.Condition()
         self._avisos: deque[EstadoVoz] = deque()
@@ -260,10 +261,15 @@ class Voz:
             self._cond.notify_all()
         return ""
 
-    def interromper(self, motivo: str = "interrompida") -> None:
-        """Parar agora: o resto deste turno não será falado (o próximo turno fala normalmente)."""
+    def interromper(self, motivo: str = "interrompida", *, sessao: str | None = None, turno: str | None = None) -> bool:
+        """Parar agora: o resto deste turno não será falado (o próximo turno fala normalmente).
+        Argos II ARG-29: com `sessao`/`turno`, só interrompe se a fala ATUAL ainda é a observada (comparação e
+        invalidação sob a mesma trava): um barge-in atrasado não apaga a fala do turno seguinte."""
         with self._cond:
+            if (sessao is not None and sessao != self._estado.sessao) or (turno is not None and turno != self._estado.turno):
+                return False
             self._invalidar(motivo, fechar=True)
+            return True
 
     def silenciar(self, mudo: bool) -> None:
         with self._cond:
@@ -366,30 +372,36 @@ class Voz:
                 return
             self._fechou_reprodutor = True
         fechar = getattr(self._repr, "fechar", None)
+        ok = True
         if callable(fechar):
             try:
                 fechar()
             except Exception:  # noqa: BLE001
-                pass
+                ok = False
+        with self._cond:
+            self._reprodutor_ok = ok
 
     def encerrar(self, espera_s: float = 2.0) -> bool:
         """Para tudo. True = trabalhador terminou e o reprodutor foi fechado; False = o trabalhador ainda está
         preso (ex.: síntese que não respeita o cancelamento) e fechará o reprodutor quando sair."""
+        # Argos II ARG-30: chamadas repetidas consultam o MESMO estado de conclusão (antes, a 2ª dizia True com o
+        # trabalhador ainda vivo); "limpo" exige também que o reprodutor tenha fechado sem erro.
         with self._cond:
-            if self._encerrada:
-                return True
-            self._invalidar("encerrada", fechar=True)
-            self._encerrada = True
-            self._cond.notify_all()
+            if not self._encerrada:
+                self._invalidar("encerrada", fechar=True)
+                self._encerrada = True
+                self._cond.notify_all()
             thread = self._thread
-        limpo = True
         if thread is None:
             self._fechar_reprodutor()
+            limpo = True
         elif thread is not threading.current_thread():
             thread.join(espera_s)
             limpo = not thread.is_alive()
         else:
             limpo = False                           # chamado de dentro do trabalhador: ele fecha ao sair
+        with self._cond:
+            limpo = limpo and self._fechou_reprodutor and self._reprodutor_ok
         with self._avisos_cond:
             self._fim_avisos = True                 # o entregador esvazia o que falta e sai
             self._avisos_cond.notify_all()

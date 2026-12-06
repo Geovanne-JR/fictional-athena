@@ -16,7 +16,7 @@ import time
 from .codigo import ProjetoAutorizado
 from .codigo_politica import Escopo, LeitorGovernado, PoliticaDeCodigo, Trecho
 
-OPERACOES = ("conceder", "revogar", "listar", "ler", "explicar", "sugerir")
+OPERACOES = ("conceder", "revogar", "encerrar_turno", "listar", "ler", "explicar", "sugerir")
 VERSAO_CONTRATO = 1
 
 
@@ -41,6 +41,8 @@ class ServicoDeCodigo:
         ops = p["operacoes"]
         if not isinstance(ops, list) or {"editar", "executar"} & set(ops):
             return {"ok": False, "erro": "operacao_bloqueada_nesta_etapa"}
+        if self.politica.turno_encerrado(p["turno"]):
+            return {"ok": False, "erro": "turno_encerrado"}
         validade = p.get("validade_s", 1800)
         if isinstance(validade, bool) or not isinstance(validade, (int, float)) or not 0 < validade <= 8 * 3600:
             return {"ok": False, "erro": "pedido_invalido"}        # sem OverflowError nem infinito (Codex)
@@ -50,6 +52,15 @@ class ServicoDeCodigo:
                                    escopos=escopos, validade_s=float(validade), agora=self.relogio())
         self._leitores[c.id] = LeitorGovernado(self.politica, leitor, c)
         return {"ok": True, "concessao": c.id, "expira_em_s": round(c.expira - self.relogio())}
+
+    def _encerrar_turno(self, p: dict) -> dict:
+        """Argos II ARG-33: o cliente (dono do ciclo do turno) avisa o fim; nada mais é concedido ou entregue nele."""
+        turno = p["turno"]
+        if not isinstance(turno, str) or not turno:
+            return {"ok": False, "erro": "pedido_invalido"}
+        n = self.politica.encerrar_turno(turno)
+        self._leitores = {k: g for k, g in self._leitores.items() if g.concessao.turno != turno}
+        return {"ok": True, "revogadas": n}
 
     def _revogar(self, p: dict) -> dict:
         n = self.politica.revogar(p["concessao"])

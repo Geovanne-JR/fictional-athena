@@ -97,6 +97,7 @@ class PoliticaDeCodigo:
         self._concessoes: dict[str, Concessao] = {}
         self._geracao = 0
         self._consumo: dict[str, _Consumo] = {}            # por turno
+        self._turnos_encerrados: set[str] = set()          # Argos II ARG-33: o dono do turno avisa o fim
         self.auditoria: list[dict] = []                    # decisões, sem corpo de arquivo
 
     def _registrar(self, **d) -> None:
@@ -117,6 +118,8 @@ class PoliticaDeCodigo:
         if not 0 < validade_s <= VALIDADE_MAX_S:
             raise ValueError("validade obrigatória e limitada")
         with self._trava:
+            if turno in self._turnos_encerrados:
+                raise ValueError("turno encerrado")
             self._geracao += 1
             c = Concessao(secrets.token_hex(8), str(leitor.raiz), turno, finalidade, ops, esc, agora,
                           agora + validade_s, self._geracao, _identidade(leitor.raiz))
@@ -132,9 +135,25 @@ class PoliticaDeCodigo:
         self._registrar(decisao="revogada", concessao=concessao_id or "todas", quantidade=n)
         return n
 
+    def encerrar_turno(self, turno: str) -> int:
+        """Argos II ARG-33: a camada dona do ciclo de vida do turno informa o FIM. Revoga as concessões dele e impede
+        novas (concessão, autorização e entrega conferem isto sob a mesma trava)."""
+        with self._trava:
+            self._turnos_encerrados.add(turno)
+            alvo = [k for k, c in self._concessoes.items() if c.turno == turno]
+            for k in alvo:
+                del self._concessoes[k]
+            self._geracao += 1
+        self._registrar(decisao="turno_encerrado", turno=turno, quantidade=len(alvo))
+        return len(alvo)
+
+    def turno_encerrado(self, turno: str) -> bool:
+        with self._trava:
+            return turno in self._turnos_encerrados
+
     # ── decisão ──
     def _vigente(self, c: Concessao, agora: float) -> bool:
-        return self._concessoes.get(c.id) == c and agora < c.expira
+        return self._concessoes.get(c.id) == c and agora < c.expira and c.turno not in self._turnos_encerrados
 
     def autorizar(self, c: Concessao, *, turno: str, finalidade: str, operacao: str, rel: str | None,
                   agora: float) -> str:

@@ -257,7 +257,7 @@ def test_arg17_cancelamento_durante_a_transcricao_nao_entrega_texto():
     esc = Escuta(CancelaNoMeio())
     fonte = FonteSintetica(sintetico([("silencio", 300), ("fala", 800), ("silencio", 700)]))
     r = esc.ouvir_uma_vez(esc.autorizar(agora=0), fonte, agora=1)
-    assert r["desfecho"] == "cancelada" and "texto" not in r
+    assert r["desfecho"] == "cancelado" and "texto" not in r
 
 
 # ───────── ARG-18 · reações: a ponte de fala do turno A não vira "falando" no turno B ─────────
