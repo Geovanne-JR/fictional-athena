@@ -31,7 +31,8 @@ Documentos: `ACHADOS.md` (inventário), `MATRIZ_INVARIANTES.md` (matriz + fronte
 - **Regressão própria pega pela suíte:** a 1ª versão do ARG-05 mudou a precedência do motivo de recusa (2 testes do
   piloto) e a 1ª versão de um teste do ARG-16 poluía o estado global (16 testes de pesquisa falhavam por ordem).
   Ambas corrigidas; a suíte só foi aceita verde.
-- Suíte final: ver `STATUS.md` (0 falhas, 0 tentativas de rede externa).
+- Suíte final (`7ff33d2`): **2090 aprovados, 0 falhas, 0 tentativas de rede externa**.
+- Pacote P2-Argos: árvore `7ff33d2`, 40.919 bytes, SHA-256 `994E7679…70F9BEF1`, reprodutível (`scripts/auditoria/montar_pacote_argos.py --commit 7ff33d2`).
 
 ## 3. Qualidade dos testes
 | Aspecto | Avaliação | Evidência |
