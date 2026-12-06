@@ -377,11 +377,20 @@ class Tarefas:
         try:
             with self._transacao():
                 oid = self._origem(turno, canal, v)
-                tid = self.arm.db.execute(
-                    "INSERT INTO tarefas(titulo, titulo_norm, projeto, projeto_norm, prazo, prioridade, estado, criado,"
-                    " atualizado) VALUES (?,?,?,?,?,?,?,?,?)", (titulo.strip(), _norm(titulo), projeto.strip(),
-                                                                _norm(projeto), prazo, prioridade, "aberta", agora,
-                                                                agora)).lastrowid
+                # Argos ARG-01: número MONOTÔNICO. Com INTEGER PRIMARY KEY o SQLite reutilizava o número da última
+                # tarefa apagada, e um "apaga a tarefa #1" repetido apagava a tarefa NOVA. O contador fica no `meta`
+                # (mesma transação; acompanha backup/restauração junto com o banco).
+                db = self.arm.db
+                ultimo = db.execute("SELECT valor FROM meta WHERE chave='tarefa_ultimo_id'").fetchone()
+                tid = max(int(ultimo[0]) if ultimo else 0,
+                          _um(db.execute("SELECT COALESCE(MAX(id), 0) FROM tarefas"))[0]) + 1
+                db.execute("INSERT INTO meta(chave, valor) VALUES ('tarefa_ultimo_id', ?) "
+                           "ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor", (str(tid),))
+                db.execute(
+                    "INSERT INTO tarefas(id, titulo, titulo_norm, projeto, projeto_norm, prazo, prioridade, estado, criado,"
+                    " atualizado) VALUES (?,?,?,?,?,?,?,?,?,?)", (tid, titulo.strip(), _norm(titulo), projeto.strip(),
+                                                                  _norm(projeto), prazo, prioridade, "aberta", agora,
+                                                                  agora))
                 campos = ["titulo", "estado"] + [c for c, x in (("projeto", projeto), ("prazo", prazo),
                                                                  ("prioridade", prioridade)) if x]
                 self.arm.db.executemany("INSERT INTO tarefa_campos(tarefa_id, campo, origem_id, criado) VALUES (?,?,?,?)",
@@ -538,8 +547,8 @@ class Tarefas:
             abertas = _um(db.execute("SELECT COUNT(*) FROM tarefas WHERE estado IN ('aberta','em_andamento')"))[0]
             return itens[:limite], abertas
         if operacao == "retomar":
-            if ref:
-                tid, _ = self._resolver(ref)
+            if ref:   # Argos ARG-02: retomar por número só vale para tarefa ABERTA (concluída não é "retomada")
+                tid, _ = self._resolver(ref, ABERTAS)
                 return (fichas(f"SELECT {cols} FROM tarefas WHERE id=?", (tid,)) if tid else []), 1 if tid else 0
             onde = "estado IN ('aberta','em_andamento')" + (" AND projeto_norm=?" if projeto else "")
             args = [_norm(projeto)] if projeto else []
@@ -697,7 +706,8 @@ def texto_da_leitura(d: DecisaoTarefa, itens: list[dict], total: int, hoje: date
         if not itens:
             return "Não encontrei tarefa aberta para retomar" + (f" no projeto {d.projeto}" if d.projeto else "") + "."
         primeira = itens[0]
-        frase = ("A última tarefa marcada em andamento é" if primeira["estado"] == "em_andamento"
+        frase = ("Retomando a tarefa" if getattr(d, "ref", "")       # pedida pelo número: sem alegar recência
+                 else "A última tarefa marcada em andamento é" if primeira["estado"] == "em_andamento"
                  else "A tarefa aberta atualizada por último é")
         resto = "".join(f"\n• {ficha(f)}" for f in itens[1:])
         return f"{frase}:\n• {ficha(primeira)}" + (f"\nDepois dela:{resto}" if resto else "")
