@@ -48,11 +48,15 @@ def conferir_trava() -> list[str]:
 
 def rastreados_pessoais() -> list[str]:
     try:
-        saida = subprocess.run(["git", "-C", str(RAIZ), "ls-files", "--", *PESSOAIS], capture_output=True,
-                               text=True, timeout=20).stdout.split()
+        r = subprocess.run(["git", "-C", str(RAIZ), "ls-files", "--", *PESSOAIS], capture_output=True,
+                           text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
-        return ["git indisponível: não deu para conferir"]
-    return [f"dado pessoal RASTREADO pelo git: {p}" for p in saida]
+        return ["git indisponível: não deu para conferir se há dado pessoal rastreado"]
+    if r.returncode != 0:
+        # Revisão cruzada do Codex (Tríade): fora de um repositório o git falha com saída vazia — antes isso virava
+        # "nada rastreado". Agora falha FECHADO: sem conferência, não há afirmação.
+        return ["não é um repositório git (ou o git falhou): não deu para conferir se há dado pessoal rastreado"]
+    return [f"dado pessoal RASTREADO pelo git: {p}" for p in r.stdout.split()]
 
 
 def main(argv: list[str] | None = None) -> int:

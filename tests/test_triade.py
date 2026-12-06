@@ -29,3 +29,11 @@ def test_licencas_triadas_sem_copyleft_forte_nas_dependencias():
     revisar = [d.metadata["Name"] for d in md.distributions()
                if d.metadata["Name"] and d.metadata["Name"] != "athena" and lic.classe(lic.licenca(d)) == "REVISAR"]
     assert revisar == []                                   # o próprio projeto ainda não declara licença (decisão do dono)
+
+
+def test_verificador_falha_fechado_fora_de_um_repositorio(tmp_path, monkeypatch):
+    """Achado da revisão cruzada do Codex: git que falha não pode virar 'nenhum dado pessoal rastreado'."""
+    ver = _mod("scripts/hefesto/verificar_instalacao.py", "verificar_instalacao2")
+    monkeypatch.setattr(ver, "RAIZ", tmp_path)                     # pasta sem .git
+    problemas = ver.rastreados_pessoais()
+    assert problemas and "não deu para conferir" in problemas[0]
