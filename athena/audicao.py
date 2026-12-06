@@ -203,12 +203,16 @@ class Escuta:
                 fechar()
             if not terminou:
                 detector.retirar_fala()                              # nada do bruto fica no detector
+        if cancelar.is_set():                       # Argos ARG-17: fechar a fonte pode ter demorado; confere de novo
+            return {"desfecho": "cancelada", "eventos": [e.tipo for e in eventos]}
         try:
             t = self.reconhecedor.transcrever(audio, "pt", cancelar)
         except Exception:  # noqa: BLE001 — falha do motor: nada inventado
             return {"desfecho": "falhou", "motivo": "reconhecedor", "eventos": [e.tipo for e in eventos]}
         finally:
             del audio                                                 # o bruto não é guardado
+        if cancelar.is_set():                       # ARG-17: cancelada DURANTE a transcrição: o texto não é entregue
+            return {"desfecho": "cancelada", "eventos": [e.tipo for e in eventos]}
         texto = t.texto.strip() if isinstance(t, Transcricao) and isinstance(t.texto, str) else ""
         if not texto:
             return {"desfecho": "sem_texto", "eventos": [e.tipo for e in eventos]}

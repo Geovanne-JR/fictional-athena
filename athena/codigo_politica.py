@@ -169,13 +169,15 @@ class PoliticaDeCodigo:
     def _barreira(self, c: Concessao, turno: str, chave_arquivo, conteudo: str, agora: float) -> str:
         """Barreira de ENTREGA para TODA operação que publica (ler, listar, sugerir): mesma trava da revogação,
         relógio da entrega, raiz conferida de novo e tetos cumulativos do turno (arquivos contados por raiz+caminho)."""
-        quando = self.relogio() if self.relogio is not None else agora
         try:
             raiz_ok = _identidade(c.projeto) == c.identidade_raiz
         except OSError:
             raiz_ok = False
         tokens = len(conteudo) // 4 + 1
         with self._trava:
+            # Argos ARG-19: o relógio da ENTREGA é lido DENTRO da trava (antes: lido fora; a espera pela trava
+            # podia passar do vencimento e a entrega era julgada com o horário antigo).
+            quando = self.relogio() if self.relogio is not None else agora
             consumo = self._consumo.setdefault(turno, _Consumo())
             consumo.bytes += len(conteudo.encode("utf-8"))           # o consumo fica contado mesmo se não sair
             if not self._vigente(c, quando):

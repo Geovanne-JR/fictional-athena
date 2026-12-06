@@ -239,6 +239,7 @@ class Diretor:
         anterior = self._quadro if quadro.turno == self._quadro.turno else Quadro()
         if quadro.turno != self._quadro.turno:
             self._pulso, self._intencao = None, None
+            self._fim_fala_ms = None             # Argos ARG-18: a "ponte" da fala não atravessa a troca de turno
         if self._quadro.fala == "falando" and quadro.fala == "sintetizando" and quadro.turno == self._quadro.turno:
             self._fim_fala_ms = agora_ms
         elif quadro.fala != "sintetizando":
