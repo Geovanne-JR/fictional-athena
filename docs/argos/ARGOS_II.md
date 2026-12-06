@@ -99,3 +99,12 @@ virou regressão (`test_argos2::test_r*`) e cada regressão foi conferida por MU
 Cobertura que o Codex confirmou sem contraexemplo: admissão de turno sob a trava das sessões; tombstone de tarefa sem
 título e sem colisão com fato; sequências exercitadas de voz e iniciativa. A entrega do Code com o turno encerrado
 DURANTE a leitura ganhou teste próprio (`test_r6`).
+
+## 7. Suíte, pacotes e checkpoints
+- Suíte integral (`8013e9a`): **2130 aprovados, 0 falhas, 0 tentativas de rede externa**.
+- **P2-final** (`checkpoints/auditoria-p2-final/`, árvore `8013e9a`, `scripts/auditoria/montar_pacote_final.py`,
+  reprodutível byte a byte): parte A 145.790 bytes, SHA-256 `85713929…4158D72C`; parte B 142.479 bytes,
+  `238B5519…73EAA486`; teto 0,6 cada (estimativa 0,15–0,35 cada). Substitui P2 e P2-Argos (preservados, nunca pagos).
+- **P1** continua: partes A/B em `checkpoints/auditoria-consolidada-partes/` (o pacote inteiro também preservado).
+- Ordem: P1-A → P1-B → P2-final-A → P2-final-B. Custo total estimado: ~0,6–1,3 Bobcoin; teto somado 2,2 (a CLI só
+  confere o teto DEPOIS de cada requisição).

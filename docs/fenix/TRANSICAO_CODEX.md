@@ -22,7 +22,7 @@ Worktrees em `%USERPROFILE%\Projeto_Olimpo\`. Commits e pushes só nas branches 
 | `fenix/f11-maturidade` | `e49c0c5` | `athena-f11` | audição (contrato STT + VAD + escuta de uma fala), streaming avaliado (retenção mantida), resiliência, Code para VS Code (contrato de serviço), administração | experimental; nada novo ligado |
 | `fenix/f12-prealfa` | `d60adc5` | `athena-f12` | fragmentos de segredo na saída (F-ADR-017), resiliência da pesquisa, lançador pré-alfa, modelo da config cotidiana, guia audiovisual, cenários com o Gemma, P2 montado, índice acadêmico, ponto de entrada | experimental; nada novo ligado |
 | `fenix/operacao-argos` | `7dd1129` | `athena-argos` | auditoria transversal: 16 correções com regressão (`tests/test_argos.py`), matriz de invariantes, achados, simplificação (`docs/argos/`), pacote P2-Argos | experimental; nada novo ligado |
-| `fenix/argos-ii` | ver `git log -1` | `athena-argos2` | sessões web revogáveis, exclusão persistente de tarefas, restauração recuperável, links por endereço, voz/iniciativa/Code; `docs/argos/ARGOS_II.md`; pacote P2-final | experimental; nada novo ligado |
+| `fenix/argos-ii` | `8013e9a` (+ docs) | `athena-argos2` | sessões web revogáveis, exclusão persistente de tarefas, restauração recuperável, links por endereço, voz/iniciativa/Code; `docs/argos/ARGOS_II.md`; pacote P2-final | experimental; nada novo ligado |
 
 Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` → `f04-hud` → `f05-voz` → `f07-ariadne` → `f09-code-especialistas` → `f10-candidata` → `f11-maturidade` → `f12-prealfa` → `operacao-argos` → `argos-ii`. **A árvore mais recente é a `argos-ii`; toda nova fatia parte dela.**
 
@@ -150,6 +150,7 @@ Dependência: `f01-fundacao` → (`f02-lab`, `f03-memoria`) → `integracao` →
 | `f11` | 2010 aprovados + 2 xfail estritos (limite da retenção), 0 rede externa (05/12) |
 | `f12` (`cf8d242`) | 2062 aprovados, 0 xfail, 0 rede externa (05/12) |
 | `operacao-argos` (`7ff33d2`) | 2090 aprovados, 0 rede externa (06/12) |
+| `argos-ii` (`8013e9a`) | 2130 aprovados, 0 rede externa (06/12) |
 
 - **Demonstrações:** `python experimentos/f05_voz/demo_voz.py` (bipes) · `python experimentos/f04_hud/gerar_replays.py` (um teste falha se o arquivo estiver defasado).
 - **Desempenho:** `python scripts/desempenho/medir_desempenho.py [--gemma]` · `python scripts/desempenho/investigar_carga_fria.py`.
