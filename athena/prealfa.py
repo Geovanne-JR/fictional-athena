@@ -76,7 +76,7 @@ def problemas_do_perfil(caminho: Path) -> list[str]:
         cfg, bruto = candidata.carregar_candidata(resolvido)
     except (tomllib.TOMLDecodeError, KeyError, ValueError, OSError, TypeError) as exc:
         return [f"configuração inválida ({type(exc).__name__})"]
-    return candidata.portao(cfg, bruto)
+    return candidata.portao(cfg, bruto, exigir_isolamento=True)
 
 
 def perfil_atual(arq: Path = ESTADO) -> Path:
@@ -175,7 +175,7 @@ def main(argv: list[str] | None = None, *, http_get=None, estado: Path = ESTADO)
                          default=str))
         return 0
 
-    problemas = candidata.portao(cfg, bruto)
+    problemas = candidata.portao(cfg, bruto, exigir_isolamento=True)   # ARG-09: laboratório SEMPRE isolado
     print(f"Perfil: {_rel(caminho) if Path(caminho).resolve().is_relative_to(RAIZ.resolve()) else Path(caminho).name}")
     print(candidata.texto_do_painel(candidata.painel(cfg, portao_ok=not problemas)))
     print("\nModalidades:\n" + texto_modalidades())

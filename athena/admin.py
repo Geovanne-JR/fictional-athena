@@ -74,17 +74,23 @@ def ollama(cfg, http_get=None) -> dict:
         return {"situacao": "nao_verificado", "motivo": "porta inválida"}
     base = f"http://127.0.0.1:{porta}"                       # IP literal: o nome não é resolvido nem passa por proxy
     if http_get is None:
-        import httpx
+        try:
+            import httpx
+        except ImportError:                                  # Argos ARG-11: dependência ausente não derruba o resto
+            return {"situacao": "indisponivel", "motivo": "httpx_ausente"}
 
         def http_get(u):
             with httpx.Client(trust_env=False, follow_redirects=False, timeout=3.0) as c:   # sem proxy do ambiente
-                return c.get(u).json()
+                r = c.get(u)
+                r.raise_for_status()                         # Argos ARG-10: HTTP de erro não é "disponível"
+                return r.json()
     try:
         versao = http_get(f"{base}/api/version").get("version")
         modelos = {m.get("name") for m in http_get(f"{base}/api/tags").get("models", [])}
     except Exception as exc:  # noqa: BLE001
         return {"situacao": "indisponivel", "motivo": type(exc).__name__}
-    versao = versao if isinstance(versao, str) and re.fullmatch(r"[\w.\-+]{1,32}", versao) else "desconhecida"
+    if not (isinstance(versao, str) and re.fullmatch(r"[\w.\-+]{1,32}", versao)):
+        return {"situacao": "indisponivel", "motivo": "resposta_inesperada"}   # ARG-10: sem versão válida, sem evidência
     presente = cfg.modelo in modelos or f"{cfg.modelo}:latest" in modelos
     return {"situacao": "disponivel", "versao": versao, "modelo": cfg.modelo,
             "modelo_instalado": presente}

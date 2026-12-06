@@ -33,11 +33,13 @@ def pasta_lab(tmp_path, monkeypatch):
 def test_perfis_usar_e_voltar(tmp_path):
     estado = tmp_path / "estado.json"
     assert prealfa.perfil_atual(estado) == candidata.CONFIG_CANDIDATA
-    assert prealfa.usar(OFICIAL, estado) == []
-    assert prealfa.perfil_atual(estado) == RAIZ / "config/athena.toml"
+    # Argos ARG-09: a config OFICIAL (dados reais) nunca é perfil do lançador de laboratório
+    assert prealfa.usar(OFICIAL, estado) != [] and not estado.exists()
+    assert prealfa.usar(CANDIDATA, estado) == [] and not estado.exists()          # já é o atual: nada muda
+    estado.write_text('{"atual": "config/athena.toml", "anterior": "config/athena_candidata.toml"}', encoding="utf-8")
+    assert prealfa.perfil_atual(estado) == candidata.CONFIG_CANDIDATA            # atual inválido: cai no padrão
     assert prealfa.voltar(estado) == ("config/athena_candidata.toml", [])
-    assert prealfa.perfil_atual(estado) == RAIZ / "config/athena_candidata.toml"
-    assert prealfa.ler_estado(estado)["anterior"] == "config/athena.toml"
+    assert prealfa.ler_estado(estado)["atual"] == "config/athena_candidata.toml"
 
 
 def test_perfil_fora_de_config_ou_quebrado_e_recusado(tmp_path):

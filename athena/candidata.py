@@ -64,13 +64,16 @@ def _experimentais_ligadas(cfg: Config) -> list[str]:
     return ligadas
 
 
-def portao(cfg: Config, bruto: dict) -> list[str]:
-    """Problemas que IMPEDEM a candidata de iniciar (lista vazia = pode). Nunca abre exceção para dado real."""
+def portao(cfg: Config, bruto: dict, *, exigir_isolamento: bool = False) -> list[str]:
+    """Problemas que IMPEDEM a candidata de iniciar (lista vazia = pode). Nunca abre exceção para dado real.
+    `exigir_isolamento` (Argos ARG-09, usado pela pré-alfa): as condições de laboratório valem MESMO sem nada
+    experimental ligado — sem isso, uma config "de sempre" apontando para `data` passava e o lançador a tratava
+    (e copiava) como sintética."""
     problemas = []
     candidata = isinstance(bruto.get("candidata"), dict)
     if candidata and cfg.rede_real:                        # vale SEMPRE na candidata (revisão Codex)
         problemas.append("rede real ligada: pesquisa real exige homologação e o roteiro aprovado")
-    if not _experimentais_ligadas(cfg):
+    if not _experimentais_ligadas(cfg) and not exigir_isolamento:
         return problemas                                   # nada experimental: é a Athena de sempre
     if not candidata or bruto["candidata"].get("dados_sinteticos") is not True:
         problemas.append("capacidade experimental exige [candidata] dados_sinteticos = true")
