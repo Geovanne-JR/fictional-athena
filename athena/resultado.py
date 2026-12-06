@@ -214,6 +214,30 @@ def _url_publica(url: object) -> str:
     return canonica if rede.ip_publico(host.strip("[]")) else ""
 
 
+def _url_estrita(url: object) -> str:
+    """Argos II ARG-22: forma usada para dizer que um ENDEREÇO foi recebido. Equivalências aceitas (justificadas):
+    caixa do esquema e do host, porta padrão, fragmento (não vai ao servidor) e caminho vazio = "/". Esquema, `www`,
+    subdomínio, caminho e query continuam distintos."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    from . import rede  # import tardio: rede não depende de resultado
+    c = rede.canonicalizar_url(url)
+    if not c:
+        return ""
+    u = urlsplit(c)
+    return urlunsplit((u.scheme, u.netloc, u.path or "/", u.query, ""))
+
+
+def _tem_caminho(url: str) -> bool:
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return u.path not in ("", "/") or bool(u.query)
+
+
+_SEM_ESQUEMA = re.compile(r"(?<![\w@/.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})([/?][^\s<>()\[\]{}\"'“”‘’,;]*[^\s<>()\[\]{}\"'“”‘’,;.!?])",
+                         re.I)
+
+
 def _data_br(iso: str) -> str:
     return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso or "") else ""
 
@@ -226,6 +250,9 @@ class FontesDoTurno:
         self._itens: list[dict] = []
         # links/sites que a conversa já trazia (fala dele, respostas já conferidas, resultados anteriores)
         self._conhecidos = {d for t in conhecidos for d in self._dominios_em(t)}
+        # Argos II ARG-22: ENDEREÇOS completos que a conversa trouxe (não só domínios)
+        self._urls_conhecidas = {u for t in conhecidos for m in _URL.finditer(t or "")
+                                 if (u := _url_estrita(m.group(0).rstrip(".,;:!?")))}
 
     @staticmethod
     def _dominios_em(texto: str) -> set[str]:
@@ -285,8 +312,24 @@ class FontesDoTurno:
             pai_valido = d not in _SUFIXOS_PUBLICOS
             return any(d == s or (pai_valido and s.endswith("." + d)) or d.endswith("." + s) for s in sabidos)
 
-        if any(not conhecido(h) and not _nao_e_fonte(h) for h in (_dominio(m.group(0)) for m in _URL.finditer(frase))):
-            return ("fonte",)
+        # Argos II ARG-22: link com CAMINHO só passa se o ENDEREÇO (não o domínio) veio dos resultados ou da conversa.
+        recebidas = {u for i in self._itens if (u := _url_estrita(i["url"]))} | self._urls_conhecidas
+        # pontuação de FRASE não é do link; destino DELIMITADO (Markdown "](...)" ou <...>) fica inteiro (revisão Codex)
+        explicitos = [m.group(0) if frase[max(0, m.start() - 2):m.start()] in ("](", "<") or frase[m.start() - 1:m.start()] == "<"
+                      else m.group(0).rstrip(".,;:!?") for m in _URL.finditer(frase)]
+        explicitos += [f"https://{m.group(1)}{m.group(2)}" for m in _SEM_ESQUEMA.finditer(frase)
+                       if not frase[max(0, m.start() - 3):m.start()].endswith("://")]
+        for url in explicitos:
+            h = _dominio(url)
+            if _nao_e_fonte(h):
+                continue                                   # exemplo técnico / reservado / interno: não é fonte
+            alvo = _url_estrita(url)
+            if alvo and _tem_caminho(alvo):
+                variantes = {alvo, "http" + alvo[5:]} if alvo.startswith("https://") else {alvo}
+                if not (variantes & recebidas if url.startswith("https://") and url not in frase else alvo in recebidas):
+                    return ("fonte",)
+            elif not conhecido(h):
+                return ("fonte",)
         for m in _DOMINIO.finditer(frase):
             d = m.group(1).lower().removeprefix("www.")
             atribuido = (_ATRIBUICAO_ANTES.search(frase[:m.start()].rstrip("`'\"“‘ ") + " ")
