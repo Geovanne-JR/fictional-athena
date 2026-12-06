@@ -22,3 +22,12 @@ def test_p3_fica_fora_e_as_fronteiras_da_f11_f12_entram():
 
 def test_prompt_formata_sem_chave_faltando():
     assert "f6d7270 → abc1234" in p2.PROMPT.format(base="f6d7270", commit="abc1234")
+
+
+def test_pacote_argos_cobre_arquivos_existentes_e_as_fronteiras_mudadas():
+    spec_a = importlib.util.spec_from_file_location("montar_argos", RAIZ / "scripts" / "auditoria" / "montar_pacote_argos.py")
+    argos = importlib.util.module_from_spec(spec_a)
+    spec_a.loader.exec_module(argos)
+    assert [f for f in argos.PRODUCAO + argos.TESTES if not (RAIZ / f).is_file()] == []
+    assert {"athena/ferramentas.py", "athena/presenca.py", "athena/nucleo.py"} <= set(argos.PRODUCAO)
+    assert "ARG-28" in argos.PROMPT and argos.BASE == "cf8d242"
