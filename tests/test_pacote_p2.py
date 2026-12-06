@@ -31,3 +31,15 @@ def test_pacote_argos_cobre_arquivos_existentes_e_as_fronteiras_mudadas():
     assert [f for f in argos.PRODUCAO + argos.TESTES if not (RAIZ / f).is_file()] == []
     assert {"athena/ferramentas.py", "athena/presenca.py", "athena/nucleo.py"} <= set(argos.PRODUCAO)
     assert "ARG-28" in argos.PROMPT and argos.BASE == "cf8d242"
+
+
+def test_pacote_final_cobre_as_fronteiras_das_tres_rodadas_e_nada_do_p3():
+    spec_f = importlib.util.spec_from_file_location("montar_final", RAIZ / "scripts" / "auditoria" / "montar_pacote_final.py")
+    final = importlib.util.module_from_spec(spec_f)
+    spec_f.loader.exec_module(final)
+    todos = [f for prod, testes in final.PARTES.values() for f in prod + testes]
+    assert [f for f in todos if not (RAIZ / f).is_file()] == [] and final.BASE == "f6d7270"
+    prod = {f for p, _ in final.PARTES.values() for f in p}
+    assert {"athena/servidor.py", "scripts/memoria/restaurar_armazem.py", "athena/ariadne.py", "athena/resultado.py",
+            "athena/privacidade.py", "athena/prealfa.py"} <= prod
+    assert not prod & {"athena/voz.py", "athena/audicao.py", "athena/codigo.py", "athena/iniciativa.py"}
