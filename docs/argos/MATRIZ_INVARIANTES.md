@@ -42,3 +42,15 @@ sintéticos, sem rede, com modelo simulado (salvo onde dito), numa máquina Wind
 ```
 Fronteiras fracas encontradas: sessão web sem revogação (ARG-28), troca da restauração sem marcador (ARG-24),
 link por domínio (ARG-22), raiz do Code entre checagens (ARG-32).
+
+## 3. Atualização da Argos II (06/12/2026) — só as invariantes afetadas
+| ID | Antes | Depois | Evidência nova |
+|---|---|---|---|
+| INV-01 (autorização) | PD no Code; sessão web sem revogação | **D** sessões web: admissão sob a trava das sessões; Code recusa turno encerrado | `test_argos2::test_a_*`, `test_e_code_*`, `test_r6` |
+| INV-02 (turno encerrado) | D no núcleo | + Code (`encerrar_turno`); camada do portão com teste próprio (mutante M1 morto) | `test_argos2::test_f_*`, `test_r6` |
+| INV-03 (revogação) | C em sessão web, Code, iniciativa | **D** sessão web (inclusive conexão aberta, ocupada ou ociosa); **D** iniciativa ("pare" atômico); Code: turno encerrado; **L** troca de raiz (D2) | `test_a_*`, `test_r4_*`, `test_e_iniciativa_*` |
+| INV-05 (esquecido) | C (queda na troca; tarefas voltavam) | **D** fatos E tarefas em restauração, com queda em 4 pontos, retomada idempotente e hash da geração preparada; **L** sem fonte posterior sobrevivente | `test_b_*`, `test_c_*`, `test_r1`, `test_r2` |
+| INV-06 (evidência) | C (link por domínio) | **D** endereço com caminho só se recebido (Markdown, sem esquema, query) | `test_d_*`, `test_r5` |
+| INV-07 (falha ≠ sucesso) | — | relatório da restauração só diz "publicada" depois de conferir o hash; `encerrar` da voz não diz sucesso com trabalhador vivo | `test_r1`, `test_e_encerrar_*` |
+| INV-11 (evento atrasado) | C na voz | **D** barge-in só interrompe a fala observada | `test_e_barge_in_*` |
+Latentes reavaliados (impedidos só pelos chamadores, não por estrutura): ARG-20, ARG-21, ARG-26 — `ARGOS_II.md` §4.

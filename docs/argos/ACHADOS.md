@@ -1,5 +1,7 @@
 # Operação Argos — inventário consolidado de achados (05/12/2026, árvore base `d60adc5`)
 
+> **Atualizado pela Argos II (06/12):** destino final dos 31 achados em `ARGOS_II.md` §2 (27 corrigidos).
+
 Fontes: **Codex** (4 investigações independentes por fronteira, sem as conclusões do Claude: A turno/autorização,
 B memória/armazém, C servidor/presença/voz/audição/iniciativa, D Code/operação/config) e **Claude** (análise
 sistêmica + reproduções). **Bob:** pacote preparado, **não executado** (sem autorização financeira nesta operação).
